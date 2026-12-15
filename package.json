@@ -1,0 +1,62 @@
+{
+  "name": "anai-attachment-mailer",
+  "version": "0.1.0",
+  "description": "AnAI 사내 개별 첨부 메일 발송기",
+  "author": "AnAI",
+  "private": true,
+  "type": "module",
+  "main": "out/main/index.js",
+  "scripts": {
+    "dev": "electron-vite dev",
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run",
+    "test:ui": "playwright test",
+    "build": "pnpm typecheck && electron-vite build",
+    "package:win": "pnpm typecheck && electron-vite build --mode company && electron-builder --win nsis --x64 --publish never"
+  },
+  "dependencies": {
+    "@azure/msal-node": "^7.2.4",
+    "exceljs": "^4.4.0",
+    "lucide-react": "^0.577.0",
+    "mime-types": "^3.0.2",
+    "react": "^19.2.4",
+    "react-dom": "^19.2.4",
+    "zod": "^4.3.6"
+  },
+  "devDependencies": {
+    "@playwright/test": "^1.58.2",
+    "@types/mime-types": "^3.0.1",
+    "@types/node": "^24.0.0",
+    "@types/react": "^19.2.0",
+    "@types/react-dom": "^19.2.0",
+    "@vitejs/plugin-react": "^5.1.1",
+    "electron": "45.6.0",
+    "electron-builder": "26.18.0",
+    "electron-vite": "^5.0.0",
+    "typescript": "^5.9.3",
+    "vite": "^7.3.1",
+    "vitest": "^4.0.18"
+  },
+  "build": {
+    "appId": "ai.an-ai.attachment-mailer",
+    "productName": "AnAI 사내 메일 발송기",
+    "artifactName": "AnAI-Attachment-Mailer-${version}-${arch}.${ext}",
+    "directories": {
+      "output": "release"
+    },
+    "files": [
+      "out/**/*",
+      "package.json"
+    ],
+    "win": {
+      "target": [
+        "nsis"
+      ]
+    },
+    "nsis": {
+      "oneClick": false,
+      "perMachine": false
+    }
+  },
+  "packageManager": "pnpm@11.9.0"
+}

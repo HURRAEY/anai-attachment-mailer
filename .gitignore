@@ -1,0 +1,8 @@
+node_modules/
+out/
+release/
+test-results/
+playwright-report/
+.DS_Store
+.env.company.local
+.claude/

@@ -1,0 +1,273 @@
+import { existsSync, mkdirSync, readFileSync } from 'node:fs';
+import { extname, basename, dirname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { app, BrowserWindow, dialog, ipcMain, safeStorage, shell } from 'electron';
+import { z } from 'zod';
+import { configSchema, confirmSchema, draftSchema } from '../shared/contracts';
+import type { Configuration } from '../shared/contracts';
+import { BatchRunner } from './batch-runner';
+import { BatchStore } from './batch-store';
+import { FileCatalog } from './files';
+import { submitToGraph } from './graph';
+import { InputError } from './input-error';
+import { MicrosoftAccount } from './microsoft-account';
+import { reviewMail } from './review';
+import type { ApprovedBatch } from './review';
+import { importRecipients, saveWorkbookTemplate } from './workbook';
+
+declare const __ANAI_COMPANY_CONFIGURATION__: Configuration | null;
+
+const directory = dirname(fileURLToPath(import.meta.url));
+const openableExtensions = new Set(['.pdf', '.txt', '.csv', '.docx', '.xlsx', '.pptx', '.jpg', '.jpeg', '.png']);
+let window: BrowserWindow | null = null;
+let closeReady = false;
+let closing = false;
+
+function createWindow(): void {
+    window = new BrowserWindow({
+        width: 1330,
+        height: 900,
+        minWidth: 940,
+        minHeight: 690,
+        backgroundColor: '#f4f7f5',
+        title: 'AnAI 사내 메일 발송기',
+        webPreferences: {
+            preload: join(directory, '../preload/index.cjs'),
+            nodeIntegration: false,
+            contextIsolation: true,
+            sandbox: true,
+        },
+    });
+
+    window.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
+    window.webContents.on('will-navigate', (event) => event.preventDefault());
+    window.webContents.session.setPermissionRequestHandler((_contents, _permission, callback) => callback(false));
+    window.on('closed', () => { window = null; });
+
+    const devUrl = !app.isPackaged ? process.env.ELECTRON_RENDERER_URL : undefined;
+    if (devUrl) void window.loadURL(devUrl);
+    else void window.loadFile(join(directory, '../renderer/index.html'));
+}
+
+function register<T, R>({ channel, schema, action }: {
+    channel: string;
+    schema: z.ZodType<T>;
+    action: (input: T) => Promise<R> | R;
+}): void {
+    ipcMain.handle('mail:' + channel, async (event, input: unknown) => {
+        if (event.sender !== window?.webContents || !event.senderFrame || event.senderFrame.parent) {
+            throw new Error('허용되지 않은 요청입니다.');
+        }
+
+        const parsed = schema.safeParse(input);
+        if (!parsed.success) return { ok: false, message: '입력값을 확인해 주세요.' };
+
+        try {
+            return { ok: true, value: await action(parsed.data) };
+        } catch (error) {
+            if (error instanceof InputError) return { ok: false, message: error.message };
+            console.error('Mail operation failed:', channel, error instanceof Error ? error.name : 'UnknownError');
+            return { ok: false, message: '작업을 처리하지 못했습니다. 입력과 앱 설정을 확인한 뒤 다시 시도해 주세요.' };
+        }
+    });
+}
+
+function readConfiguration(file: string): Configuration | null {
+    if (!existsSync(file)) return null;
+
+    try {
+        return configSchema.parse(JSON.parse(readFileSync(file, 'utf8')));
+    } catch {
+        return null;
+    }
+}
+
+function attachHandlers(): { store: BatchStore; runner: BatchRunner; cancelSignIn: () => void } {
+    const userData = app.getPath('userData');
+    mkdirSync(userData, { recursive: true });
+    const configFile = join(userData, 'company-config.json');
+    const store = new BatchStore({
+        path: join(userData, 'deliveries.sqlite'),
+        codec: {
+            encrypt: (value) => safeStorage.encryptStringAsync(value),
+            decrypt: async (value) => (await safeStorage.decryptStringAsync(value)).result,
+        },
+    });
+
+    const account = new MicrosoftAccount({
+        config: __ANAI_COMPANY_CONFIGURATION__ ?? readConfiguration(configFile),
+        openBrowser: async (url) => {
+            if (new URL(url).origin !== 'https://login.microsoftonline.com') throw new InputError('Microsoft 로그인 주소를 확인해 주세요.');
+            await shell.openExternal(url);
+        },
+    });
+    const catalog = new FileCatalog();
+    const runner = new BatchRunner({
+        store,
+        getToken: (batch) => account.getToken(batch),
+        submit: submitToGraph,
+        notify: (batch) => {
+            if (!window?.isDestroyed()) window?.webContents.send('mail:batch-changed', batch);
+        },
+    });
+
+    let reviewed: { approval: ApprovedBatch; confirmSharedFiles: boolean } | null = null;
+    let starting = false;
+    const noInput = z.undefined();
+    const idInput = z.uuid();
+
+    const ensureIdle = () => {
+        if (runner.busy || starting) throw new InputError('현재 작업이 끝난 뒤 다시 시도해 주세요.');
+    };
+
+    const openDialog = async (options: Electron.OpenDialogOptions): Promise<string | null> => {
+        if (!window) return null;
+        const result = await dialog.showOpenDialog(window, options);
+        return result.canceled ? null : result.filePaths[0] ?? null;
+    };
+
+    register({
+        channel: 'get-company-access', schema: noInput, action: () => ({
+            loginAvailable: account.config !== null,
+        }),
+    });
+
+    register({ channel: 'get-account', schema: noInput, action: () => account.profile });
+    register({ channel: 'sign-in', schema: noInput, action: () => { ensureIdle(); return account.signIn(); } });
+    register({ channel: 'cancel-sign-in', schema: noInput, action: () => account.cancelSignIn() });
+    register({
+        channel: 'sign-out', schema: noInput, action: () => {
+            ensureIdle();
+            account.clear();
+            reviewed = null;
+        },
+    });
+
+    register({
+        channel: 'import-excel', schema: noInput, action: async () => {
+            const path = await openDialog({ properties: ['openFile'], filters: [{ name: 'Excel 통합 문서', extensions: ['xlsx'] }] });
+            return path ? { name: basename(path), recipients: await importRecipients(path) } : null;
+        },
+    });
+    register({
+        channel: 'save-template', schema: noInput, action: async () => {
+            if (!window) return false;
+            const result = await dialog.showSaveDialog(window, {
+                title: '수신자 엑셀 양식 저장',
+                defaultPath: 'AnAI-수신자-양식.xlsx',
+                filters: [{ name: 'Excel 통합 문서', extensions: ['xlsx'] }],
+            });
+            if (result.canceled || !result.filePath) return false;
+            await saveWorkbookTemplate(result.filePath);
+            return true;
+        },
+    });
+    register({
+        channel: 'select-folder', schema: noInput, action: async () => {
+            const path = await openDialog({ properties: ['openDirectory'] });
+            return path ? catalog.selectFolder(path) : null;
+        },
+    });
+    register({
+        channel: 'select-attachment', schema: noInput, action: async () => {
+            const path = await openDialog({ properties: ['openFile'] });
+            return path ? catalog.selectAttachment(path) : null;
+        },
+    });
+    register({
+        channel: 'open-attachment', schema: idInput, action: async (token) => {
+            const file = catalog.getFile(token);
+            if (!openableExtensions.has(extname(file.name).toLowerCase())) {
+                shell.showItemInFolder(file.path);
+                return 'located';
+            }
+
+            const error = await shell.openPath(file.path);
+            if (error) throw new InputError('이 파일의 연결 프로그램이나 파일 위치를 확인해 주세요.');
+            return 'opened';
+        },
+    });
+
+    register({
+        channel: 'review-draft', schema: draftSchema, action: async (draft) => {
+            ensureIdle();
+            if (new Set(draft.recipients.map(({ id }) => id)).size !== draft.recipients.length) {
+                throw new InputError('검수 목록에 같은 행이 중복됐습니다.');
+            }
+
+            const identity = account.getIdentity();
+            reviewed = null;
+            const { approval, review } = await reviewMail({ draft, identity, catalog });
+            if (account.getIdentity()?.owner !== identity?.owner) throw new InputError('발신 계정이 바뀌었습니다. 다시 검수해 주세요.');
+
+            if (approval) reviewed = { approval, confirmSharedFiles: review.sharedFiles.length > 0 };
+            return review;
+        },
+    });
+
+    register({
+        channel: 'start-batch', schema: confirmSchema, action: async ({ reviewId, confirmSharedFiles }) => {
+            const identity = account.requireIdentity();
+            ensureIdle();
+            if (reviewed?.approval.id !== reviewId || reviewed.approval.owner !== identity.owner) {
+                throw new InputError('이 작업을 다시 검수해 주세요.');
+            }
+            if (reviewed.confirmSharedFiles && !confirmSharedFiles) throw new InputError('여러 명에게 연결된 첨부를 확인해 주세요.');
+
+            const approval = reviewed.approval;
+            starting = true;
+            try {
+                if (!(await safeStorage.isAsyncEncryptionAvailable())) throw new InputError('Windows의 사용자 데이터 보호 기능을 확인해 주세요.');
+                await store.create(approval);
+                reviewed = null;
+                return await runner.run({ id: approval.id, owner: identity.owner });
+            } finally {
+                starting = false;
+            }
+        },
+    });
+    register({ channel: 'list-batches', schema: noInput, action: () => store.list(account.requireIdentity().owner) });
+    register({ channel: 'get-batch', schema: idInput, action: (id) => runner.get({ id, owner: account.requireIdentity().owner }) });
+    register({
+        channel: 'resume-batch', schema: idInput, action: (id) => {
+            ensureIdle();
+            return runner.run({ id, owner: account.requireIdentity().owner });
+        },
+    });
+    register({ channel: 'stop-batch', schema: idInput, action: (id) => runner.stop({ id, owner: account.requireIdentity().owner }) });
+
+    return { store, runner, cancelSignIn: () => account.cancelSignIn() };
+}
+
+if (!app.requestSingleInstanceLock()) {
+    app.quit();
+} else {
+    app.on('second-instance', () => {
+        if (window?.isMinimized()) window.restore();
+        window?.focus();
+    });
+
+    void app.whenReady().then(() => {
+        const { store, runner, cancelSignIn } = attachHandlers();
+        createWindow();
+
+        app.on('before-quit', (event) => {
+            if (closeReady) return;
+            event.preventDefault();
+            if (closing) return;
+            closing = true;
+            cancelSignIn();
+            void runner.shutdown().finally(() => {
+                store.close();
+                closeReady = true;
+                app.quit();
+            });
+        });
+    }).catch((error: unknown) => {
+        console.error('Could not open the mailer:', error instanceof Error ? error.name : 'UnknownError');
+        dialog.showErrorBox('AnAI 사내 메일 발송기', '작업 기록을 열지 못했습니다. 앱을 종료한 뒤 다시 시도해 주세요.');
+        app.quit();
+    });
+
+    app.on('window-all-closed', () => app.quit());
+}
