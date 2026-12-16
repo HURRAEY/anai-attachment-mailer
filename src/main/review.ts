@@ -1,6 +1,8 @@
 import { randomUUID } from 'node:crypto';
 import { z } from 'zod';
 import type { Draft, Review, ReviewRow } from '../shared/contracts';
+import { checkMailDomain } from './email-domain';
+import type { DomainCheck } from './email-domain';
 import { maxAttachmentTotalBytes } from './files';
 import type { CheckedAttachment, FileCatalog } from './files';
 import { InputError } from './input-error';
@@ -23,10 +25,11 @@ export interface ApprovedBatch {
     recipients: ApprovedRecipient[];
 }
 
-export async function reviewMail({ draft, identity, catalog }: {
+export async function reviewMail({ draft, identity, catalog, checkDomain = checkMailDomain }: {
     draft: Draft;
     identity: { owner: string; email: string } | null;
     catalog: Pick<FileCatalog, 'checkAttachment'>;
+    checkDomain?: DomainCheck;
 }): Promise<{ review: Review; approval: ApprovedBatch | null }> {
     const issues: string[] = [];
     const sender = identity?.email ?? '';
@@ -42,10 +45,29 @@ export async function reviewMail({ draft, identity, catalog }: {
     if (draft.recipients.length === 0) issues.push('수신자를 한 명 이상 추가해 주세요.');
     if (!identity) issues.push('Microsoft 계정으로 로그인한 뒤 다시 검수하면 발송할 수 있습니다.');
 
+    // 공통 첨부는 모든 수신자에게 붙는다. 파일을 읽지 못하면 전체 발송을 막는다.
+    const commonAttachments: CheckedAttachment[] = [];
+    const commonPaths = new Set<string>();
+    for (const attachment of draft.commonAttachments ?? []) {
+        try {
+            const checked = await catalog.checkAttachment({ attachment, folderId: draft.folderId });
+            const path = checked.path.normalize('NFC').toLowerCase();
+            if (commonPaths.has(path)) continue;
+
+            commonPaths.add(path);
+            commonAttachments.push(checked);
+        } catch (error) {
+            issues.push(error instanceof InputError ? '공통 첨부: ' + error.message : '공통 첨부를 읽지 못했습니다. ' + attachment.name);
+        }
+    }
+
     for (const { email } of draft.recipients) {
         const address = email.trim().toLowerCase();
         addresses.set(address, (addresses.get(address) ?? 0) + 1);
     }
+
+    const domains = [...new Set([...addresses.keys()].filter((address) => emailSchema.safeParse(address).success).map((address) => address.split('@')[1]!))];
+    const domainStatus = new Map(await Promise.all(domains.map(async (domain) => [domain, await checkDomain(domain)] as const)));
 
     for (const row of draft.recipients) {
         const email = row.email.trim().toLowerCase();
@@ -53,9 +75,9 @@ export async function reviewMail({ draft, identity, catalog }: {
         const attachments: CheckedAttachment[] = [];
         const paths = new Set<string>();
 
-        if (!emailSchema.safeParse(email).success) errors.push('이메일 주소를 확인해 주세요.');
+        if (!emailSchema.safeParse(email).success) errors.push('이메일 주소 형식을 확인해 주세요.');
+        else if (domainStatus.get(email.split('@')[1]!) === 'missing') errors.push('메일을 받을 수 없는 도메인입니다. 주소 오타를 확인해 주세요.');
         if (email && (addresses.get(email) ?? 0) > 1) errors.push('중복 수신자입니다.');
-        if (row.attachments.length === 0) errors.push('첨부파일을 한 개 이상 지정해 주세요.');
 
         for (const attachment of row.attachments) {
             const key = attachment.token ?? attachment.name.normalize('NFC').toLowerCase();
@@ -81,6 +103,14 @@ export async function reviewMail({ draft, identity, catalog }: {
             } catch (error) {
                 errors.push(error instanceof InputError ? error.message : '첨부를 읽지 못했습니다. ' + attachment.name);
             }
+        }
+
+        for (const common of commonAttachments) {
+            const path = common.path.normalize('NFC').toLowerCase();
+            if (paths.has(path)) continue;
+
+            paths.add(path);
+            attachments.push(common);
         }
 
         if (attachments.reduce((sum, file) => sum + file.size, 0) > maxAttachmentTotalBytes) {
