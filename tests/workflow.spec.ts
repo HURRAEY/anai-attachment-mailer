@@ -64,9 +64,10 @@ test.beforeEach(async ({ page }) => {
                     running: false,
                     stopping: false,
                     note: null,
+                    deliveryCheckedAt: null,
                     rows: lastReview.recipients.map((row, index) => ({
                         id: row.id, name: row.name, email: row.email, files: row.attachments.map(({ name }) => name),
-                        status: index === 0 ? 'accepted' : index === 1 ? 'unknown' : 'queued', note: null,
+                        status: index === 0 ? 'accepted' : index === 1 ? 'unknown' : 'queued', note: null, delivery: null,
                     })),
                 };
                 history = [batch];
@@ -91,6 +92,11 @@ test.beforeEach(async ({ page }) => {
         };
 
         window.mailer = mock;
+        Reflect.set(window, 'testBatch', () => batch);
+        Reflect.set(window, 'testPush', (next: Batch) => {
+            batch = next;
+            listeners.forEach((listener) => listener(next));
+        });
         Object.defineProperty(window, 'testState', {
             get: () => ({ opened, startCount, loginCount }),
         });
@@ -131,6 +137,16 @@ test('reviews multiple attachments, requires confirmation, and resumes remaining
     await page.getByRole('button', { name: '발송 재개' }).click();
     await expect(page.getByText('발송 요청 접수', { exact: true })).toHaveCount(2);
     await expect(page.getByText('확인 필요', { exact: true })).toHaveCount(1);
+    await page.evaluate(() => {
+        // 메인 프로세스가 반송 확인 결과를 push하는 상황을 흉내낸다.
+        const current = Reflect.get(window, 'testBatch')();
+        Reflect.get(window, 'testPush')({
+            ...current, deliveryCheckedAt: new Date().toISOString(),
+            rows: current.rows.map((row: { status: string }, index: number) => row.status === 'accepted' ? { ...row, delivery: index === 0 ? 'bounced' : 'clear' } : row),
+        });
+    });
+    await expect(page.getByText('Failed', { exact: true })).toHaveCount(1);
+    await expect(page.getByText('Sent', { exact: true })).toHaveCount(1);
     expect(errors).toEqual([]);
 });
 
@@ -156,11 +172,30 @@ test('starts company login directly without showing registration fields', async 
 
 test('explains missing company registration while keeping local review available', async ({ page }) => {
     await page.goto('/?unconfigured=1');
-    await expect(page.getByText('이 설치본에는 회사 로그인 정보가 없습니다.', { exact: false })).toBeVisible();
+    await expect(page.getByText('이 설치본에는 Microsoft 로그인 정보가 없습니다.', { exact: false })).toBeVisible();
 
     await page.getByRole('button', { name: 'Microsoft로 로그인' }).click();
     await expect(page.getByRole('alert')).toContainText('배포 담당자에게 로그인 설정이 포함된 설치본을 요청해 주세요.');
     await expect(page.getByRole('dialog')).toHaveCount(0);
     await page.getByRole('button', { name: /수신자 엑셀/ }).click();
     await expect(page.locator('main').getByRole('button', { name: '첨부 검수' })).toBeEnabled();
+});
+
+test('lets the user cancel an uploaded workbook, folder, and common attachment', async ({ page }) => {
+    await page.goto('/');
+    await page.getByRole('button', { name: /수신자 엑셀/ }).click();
+    await page.getByRole('button', { name: /첨부파일 폴더/ }).click();
+    await page.getByRole('button', { name: '파일 추가' }).click();
+    await expect(page.getByText('새로_지정.pdf', { exact: true })).toBeVisible();
+    await expect(page.getByText('3명 · 다른 엑셀 선택')).toBeVisible();
+
+    await page.getByRole('button', { name: '새로_지정.pdf 제거' }).click();
+    await expect(page.getByText('새로_지정.pdf', { exact: true })).toHaveCount(0);
+
+    await page.getByRole('button', { name: '폴더 선택 취소' }).click();
+    await expect(page.getByText('모든 첨부파일이 담긴 폴더 선택')).toBeVisible();
+
+    await page.getByRole('button', { name: '엑셀 선택 취소' }).click();
+    await expect(page.getByText('.xlsx 파일 선택')).toBeVisible();
+    await expect(page.getByText('엑셀을 불러오거나 첫 수신자를 추가하세요.')).toBeVisible();
 });

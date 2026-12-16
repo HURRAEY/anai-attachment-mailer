@@ -1,5 +1,5 @@
 import { ClipboardList, LoaderCircle, Pause, Play } from 'lucide-react';
-import type { Batch, BatchSummary, DeliveryStatus } from '../shared/contracts';
+import type { Batch, BatchSummary, DeliveryRow, DeliveryStatus } from '../shared/contracts';
 
 const labels: Record<DeliveryStatus, string> = {
     queued: '미전송',
@@ -9,6 +9,18 @@ const labels: Record<DeliveryStatus, string> = {
     review: '재검수 필요',
     unknown: '확인 필요',
 };
+
+function describe(row: DeliveryRow): { label: string; className: string; note: string | null } {
+    if (row.status === 'accepted' && row.delivery === 'bounced') {
+        return { label: 'Failed', className: 'failed', note: '받는 쪽에서 메일을 받지 못했다는 반송 알림이 도착했습니다. 주소를 확인해 주세요.' };
+    }
+
+    if (row.status === 'accepted' && row.delivery === 'clear') {
+        return { label: 'Sent', className: 'accepted', note: row.note };
+    }
+
+    return { label: labels[row.status], className: row.status, note: row.note };
+}
 
 export function DeliveryView({ history, batch, busy, onSelect, onResume, onStop }: {
     history: BatchSummary[];
@@ -46,23 +58,30 @@ export function DeliveryView({ history, batch, busy, onSelect, onResume, onStop 
                     )}
                 </div>
                 <div className="stats" aria-live="polite">
-                    <span><b>{batch.rows.filter(({ status }) => status === 'accepted').length}</b> 접수</span>
+                    <span><b>{batch.rows.filter(({ status, delivery }) => status === 'accepted' && delivery !== 'bounced').length}</b> {batch.deliveryCheckedAt ? 'Sent' : '접수'}</span>
                     <span><b>{batch.remaining}</b> 미전송</span>
-                    <span><b>{batch.rows.filter(({ status }) => status === 'failed' || status === 'review' || status === 'unknown').length}</b> 조치 필요</span>
+                    <span><b>{batch.rows.filter(({ status }) => status === 'failed' || status === 'review' || status === 'unknown').length + batch.rows.filter(({ status, delivery }) => status === 'accepted' && delivery === 'bounced').length}</b> 조치 필요</span>
                 </div>
+                {batch.deliveryCheckedAt && <p className="notice compact" role="status">
+                    {new Date(batch.deliveryCheckedAt).toLocaleTimeString('ko-KR')}에 반송 알림을 확인했습니다. 반송이 없으면 Sent, 반송이 오면 Failed로 표시하며, 늦게 오는 반송은 발송 후 약 10분까지 자동으로 다시 확인합니다.
+                </p>}
                 {batch.note && <p className="notice compact" role="status">{batch.note}</p>}
                 {batch.rows.some(({ status }) => status === 'review') && <p className="notice compact">재검수가 필요한 행은 해당 수신자만 새 작업에 넣어 다시 검수해 주세요.</p>}
                 <div className="table-scroll">
                     <table className="results-table">
                         <thead><tr><th scope="col">수신자</th><th scope="col">첨부파일</th><th scope="col">처리 결과</th></tr></thead>
                         <tbody>
-                            {batch.rows.map((row) => (
+                            {batch.rows.map((row) => {
+                                const { label, className, note } = describe(row);
+
+                                return (
                                 <tr key={row.id}>
                                     <td><strong>{row.name || row.email}</strong>{row.name && <small>{row.email}</small>}</td>
                                     <td><ul className="plain-list">{row.files.map((name, index) => <li key={index}>{name}</li>)}</ul></td>
-                                    <td><span className={'status ' + row.status}>{labels[row.status]}</span>{row.note && <small>{row.note}</small>}</td>
+                                    <td><span className={'status ' + className}>{label}</span>{note && <small>{note}</small>}</td>
                                 </tr>
-                            ))}
+                                );
+                            })}
                         </tbody>
                     </table>
                 </div>

@@ -134,6 +134,23 @@ describe('Recipient deliveries', () => {
         await expect(store.get({ id: batch.id, owner: 'other account' })).rejects.toThrow('회사 계정');
     });
 
+    it('stores bounce check results only for accepted rows and keeps them after reopening', async () => {
+        const batch = await makeBatch(2);
+        await store.create(batch);
+        const [first, second] = batch.recipients;
+        if (!first || !second) throw new Error('Fixture setup failed.');
+
+        store.recordStatus({ batchId: batch.id, id: first.id, from: 'queued', status: 'sending' });
+        store.recordStatus({ batchId: batch.id, id: first.id, from: 'sending', status: 'accepted' });
+        store.recordDelivery({ batchId: batch.id, results: [{ id: first.id, delivery: 'bounced' }, { id: second.id, delivery: 'clear' }] });
+        store.close();
+        store = new BatchStore({ path, codec });
+
+        const loaded = await store.get({ id: batch.id, owner: batch.owner });
+        expect(loaded.rows.map(({ delivery }) => delivery)).toEqual(['bounced', null]);
+        expect(loaded.deliveryCheckedAt).not.toBeNull();
+    });
+
     it('skips changed content with the same size and sends only unaffected rows', async () => {
         const batch = await makeBatch(2);
         const file = batch.recipients[0]?.attachments[0];

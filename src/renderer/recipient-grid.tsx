@@ -1,5 +1,6 @@
 import { ArrowUpRight, FileText, Pencil, Plus, Trash2, X } from 'lucide-react';
 import type { Attachment, Recipient, Review } from '../shared/contracts';
+import { IconButton } from './ui/icon-button';
 
 interface Props {
     recipients: Recipient[];
@@ -66,8 +67,8 @@ export function RecipientGrid({ recipients, review, disabled, onUpdate, onAdd, o
                                                                     <span>{attachment.name}</span><ArrowUpRight size={12} />
                                                                 </button>
                                                             ) : <span className="file-name" title={attachment.name}>{attachment.name}</span>}
-                                                            <button className="icon-button" title="파일 바꾸기" aria-label={rowName + ' ' + attachment.name + ' 바꾸기'} disabled={disabled} onClick={() => onPick(row, index)}><Pencil size={13} /></button>
-                                                            <button className="icon-button" title="첨부 제거" aria-label={rowName + ' ' + attachment.name + ' 제거'} disabled={disabled} onClick={() => changeAttachment(index)}><X size={15} /></button>
+                                                            <IconButton label={rowName + ' ' + attachment.name + ' 바꾸기'} disabled={disabled} onClick={() => onPick(row, index)}><Pencil size={13} /></IconButton>
+                                                            <IconButton label={rowName + ' ' + attachment.name + ' 제거'} disabled={disabled} onClick={() => changeAttachment(index)}><X size={15} /></IconButton>
                                                         </div>
                                                     );
                                                 })}
@@ -80,7 +81,7 @@ export function RecipientGrid({ recipients, review, disabled, onUpdate, onAdd, o
                                                     : <span className="status accepted">매칭 완료</span>
                                             ) : <span className="muted">검수 전</span>}
                                         </td>
-                                        <td><button className="icon-button remove" onClick={() => onRemove(row.id)} disabled={disabled} aria-label={rowName + ' 삭제'} title="수신자 삭제"><Trash2 size={16} /></button></td>
+                                        <td><IconButton className="icon-button remove" label={rowName + ' 삭제'} onClick={() => onRemove(row.id)} disabled={disabled}><Trash2 size={16} /></IconButton></td>
                                     </tr>
                                 );
                             })}

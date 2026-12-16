@@ -1,13 +1,16 @@
+import * as Checkbox from '@radix-ui/react-checkbox';
+import * as Dialog from '@radix-ui/react-dialog';
 import { useEffect, useRef, useState } from 'react';
 import {
-    ArrowDownToLine, ArrowDownRight, ArrowLeft, ArrowRight, CheckCircle2, ClipboardCheck, FileSpreadsheet,
-    FolderOpen, History, LoaderCircle, LogIn, LogOut, Mail, Send, ShieldCheck,
+    ArrowDownToLine, ArrowDownRight, ArrowLeft, ArrowRight, Check, CheckCircle2, ClipboardCheck, FileSpreadsheet,
+    FolderOpen, History, LoaderCircle, LogIn, LogOut, Mail, Send, ShieldCheck, X,
 } from 'lucide-react';
 import type { Account, Batch, BatchSummary, CompanyAccess, Draft, Folder, MailerApi, Recipient, Review } from '../shared/contracts';
 import { DeliveryView } from './delivery-view';
 import { RecipientGrid } from './recipient-grid';
+import { IconButton } from './ui/icon-button';
 
-const emptyDraft = (): Draft => ({ subject: '', body: '', recipients: [] });
+const emptyDraft = (): Draft => ({ subject: '', body: '', commonAttachments: [], recipients: [] });
 const pages = [
     { id: 'write', label: '메일 작성', icon: Mail },
     { id: 'review', label: '첨부 검수', icon: ClipboardCheck },
@@ -34,7 +37,8 @@ export function App({ api }: { api: MailerApi }) {
     const [pending, setPending] = useState('');
     const [sharedConfirmed, setSharedConfirmed] = useState(false);
     const actionLock = useRef(false);
-    const confirmDialog = useRef<HTMLDialogElement>(null);
+    const [confirmOpen, setConfirmOpen] = useState(false);
+    const cancelButton = useRef<HTMLButtonElement>(null);
 
     useEffect(() => {
         let mounted = true;
@@ -112,6 +116,19 @@ export function App({ api }: { api: MailerApi }) {
         });
     }
 
+    async function addCommonFile(): Promise<void> {
+        await perform('파일 선택 중', async () => {
+            const file = await api.selectAttachment();
+            if (!file) return;
+
+            changeDraft((current) => ({ ...current, commonAttachments: [...(current.commonAttachments ?? []), file] }));
+        });
+    }
+
+    function removeCommonFile(index: number): void {
+        changeDraft((current) => ({ ...current, commonAttachments: (current.commonAttachments ?? []).filter((_, position) => position !== index) }));
+    }
+
     async function openFile(token: string): Promise<void> {
         await perform('파일 여는 중', async () => { await api.openAttachment(token); });
     }
@@ -132,6 +149,16 @@ export function App({ api }: { api: MailerApi }) {
             setFolder(selected);
             changeDraft((current) => ({ ...current, folderId: selected.id }));
         });
+    }
+
+    function clearWorkbook(): void {
+        setWorkbook('');
+        changeDraft((current) => ({ ...current, recipients: [] }));
+    }
+
+    function clearFolder(): void {
+        setFolder(null);
+        changeDraft((current) => ({ ...current, folderId: undefined }));
     }
 
     async function chooseAccount(): Promise<void> {
@@ -164,7 +191,7 @@ export function App({ api }: { api: MailerApi }) {
 
     function openConfirmation(): void {
         setSharedConfirmed(false);
-        confirmDialog.current?.showModal();
+        setConfirmOpen(true);
     }
 
     async function start(): Promise<void> {
@@ -180,7 +207,7 @@ export function App({ api }: { api: MailerApi }) {
             setDraft(emptyDraft());
             setFolder(null);
             setWorkbook('');
-            confirmDialog.current?.close();
+            setConfirmOpen(false);
             setPage('history');
         });
     }
@@ -205,7 +232,7 @@ export function App({ api }: { api: MailerApi }) {
     return (
         <div className="workspace">
             <aside className="sidebar">
-                <div className="brand"><span className="brand-mark"><Send size={21} strokeWidth={2.2} /></span><div><strong>AnAI</strong><span>사내 메일 발송기</span></div></div>
+                <div className="brand"><span className="brand-mark"><Send size={21} strokeWidth={2.2} /></span><div><strong>첨부 메일 발송기</strong><span>개별 첨부 발송</span></div></div>
                 <nav aria-label="작업 단계">
                     {pages.map(({ id, label, icon: Icon }) => (
                         <button key={id} className={page === id ? 'nav-item selected' : 'nav-item'} aria-current={page === id ? 'page' : undefined}
@@ -219,7 +246,7 @@ export function App({ api }: { api: MailerApi }) {
 
             <div className="main-area">
                 <header className="topbar">
-                    <span className="breadcrumb">사내 업무 <span>/</span> {pages.find(({ id }) => id === page)?.label}</span>
+                    <span className="breadcrumb">메일 발송 <span>/</span> {pages.find(({ id }) => id === page)?.label}</span>
                     <div className="session-tools">
                         {pending && <span className="pending" role="status"><LoaderCircle size={15} className="spinner" />{pending}</span>}
                         {signingIn && <button className="text-button" onClick={() => {
@@ -259,17 +286,35 @@ export function App({ api }: { api: MailerApi }) {
                                         if (await api.saveTemplate()) setNotice({ type: 'success', text: '수신자 엑셀 양식을 저장했습니다.' });
                                     })}><ArrowDownToLine size={16} /> 엑셀 양식</button>
                                 </div>
-                                <button className="source-card" onClick={() => void importWorkbook()} disabled={busy}>
-                                    <span className="source-icon"><FileSpreadsheet size={23} /></span>
-                                    <span><strong>{workbook || '수신자 엑셀'}</strong><small>{workbook ? draft.recipients.length + '명 · 다른 엑셀 선택' : '.xlsx 파일 선택'}</small></span>
-                                    <ArrowDownRight className="source-arrow" size={18} />
-                                </button>
-                                <button className="source-card" onClick={() => void chooseFolder()} disabled={busy}>
-                                    <span className="source-icon amber"><FolderOpen size={23} /></span>
-                                    <span><strong>{folder?.name ?? '첨부파일 폴더'}</strong><small>{folder ? folder.count + '개 파일 · 다른 폴더 선택' : '모든 첨부파일이 담긴 폴더 선택'}</small></span>
-                                    <ArrowDownRight className="source-arrow" size={18} />
-                                </button>
-                                <p className="source-note">엑셀에는 직원 한 명을 한 행에 입력하고, 첨부파일명에는 확장자까지 적어 주세요.</p>
+                                <div className={workbook ? 'source-item filled' : 'source-item'}>
+                                    <button className="source-card" onClick={() => void importWorkbook()} disabled={busy}>
+                                        <span className="source-icon"><FileSpreadsheet size={23} /></span>
+                                        <span><strong>{workbook || '수신자 엑셀'}</strong><small>{workbook ? draft.recipients.length + '명 · 다른 엑셀 선택' : '.xlsx 파일 선택'}</small></span>
+                                        <ArrowDownRight className="source-arrow" size={18} />
+                                    </button>
+                                    {workbook && <IconButton className="icon-button source-clear" label="엑셀 선택 취소" disabled={busy} onClick={clearWorkbook}><X size={16} /></IconButton>}
+                                </div>
+                                <div className={folder ? 'source-item filled' : 'source-item'}>
+                                    <button className="source-card" onClick={() => void chooseFolder()} disabled={busy}>
+                                        <span className="source-icon amber"><FolderOpen size={23} /></span>
+                                        <span><strong>{folder?.name ?? '첨부파일 폴더'}</strong><small>{folder ? folder.count + '개 파일 · 다른 폴더 선택' : '모든 첨부파일이 담긴 폴더 선택'}</small></span>
+                                        <ArrowDownRight className="source-arrow" size={18} />
+                                    </button>
+                                    {folder && <IconButton className="icon-button source-clear" label="폴더 선택 취소" disabled={busy} onClick={clearFolder}><X size={16} /></IconButton>}
+                                </div>
+                                <div className="common-files">
+                                    <div className="common-files-head">
+                                        <strong>공통 첨부파일</strong>
+                                        <button className="text-button" disabled={busy} onClick={() => void addCommonFile()}>파일 추가</button>
+                                    </div>
+                                    {(draft.commonAttachments ?? []).length === 0
+                                        ? <small>모든 수신자에게 똑같이 붙일 파일이 있으면 추가하세요. 없어도 됩니다.</small>
+                                        : <ul>{(draft.commonAttachments ?? []).map((file, index) => (
+                                            <li key={file.token ?? index}><span title={file.name}>{file.name}</span>
+                                                <IconButton label={file.name + ' 제거'} disabled={busy} onClick={() => removeCommonFile(index)}><X size={15} /></IconButton></li>
+                                        ))}</ul>}
+                                </div>
+                                <p className="source-note">엑셀에는 직원 한 명을 한 행에 입력하고, 첨부파일명에는 확장자까지 적어 주세요. 첨부가 없는 수신자는 파일 칸을 비워 두면 됩니다.</p>
                             </section>
                         </div>
                     </>}
@@ -296,7 +341,7 @@ export function App({ api }: { api: MailerApi }) {
 
                     {page === 'history' && <>
                         <div className="page-heading">
-                            <div><h1>발송 결과</h1><p>접수는 Microsoft 365에서 받은 응답입니다. 확인 필요 건은 Outlook 보낸 편지함을 확인하세요.</p></div>
+                            <div><h1>발송 결과</h1><p>접수는 Microsoft가 발송 요청을 받았다는 뜻입니다. 앱이 반송 알림을 자동으로 확인해 반송이 없으면 Sent, 반송이 오면 Failed로 표시합니다.</p></div>
                             <button className="button secondary" disabled={busy} onClick={() => setPage('write')}><ArrowLeft size={16} /> 메일 작성</button>
                         </div>
                         <DeliveryView history={history} batch={activeBatch} busy={busy}
@@ -306,28 +351,38 @@ export function App({ api }: { api: MailerApi }) {
                 </main>
             </div>
 
-            <dialog ref={confirmDialog} aria-labelledby="confirm-heading" onCancel={(event) => { if (busy) event.preventDefault(); }}>
-                <h2 id="confirm-heading">{draft.recipients.length}명에게 개별 발송할까요?</h2>
-                <dl className="confirm-meta"><dt>보내는 사람</dt><dd>{review?.sender}</dd><dt>제목</dt><dd>{draft.subject.trim()}</dd></dl>
-                <pre className="body-preview">{draft.body}</pre>
-                <div className="confirmation-list">
-                    {draft.recipients.map((row) => (
-                        <div className="confirmation-row" key={row.id}>
-                            <strong>{row.name || row.email}</strong>
-                            <span>{row.email}</span>
-                            <small>{review?.rows.find(({ id }) => id === row.id)?.files.map(({ name }) => name).join(', ')}</small>
+            <Dialog.Root open={confirmOpen} onOpenChange={(open) => { if (!busy) setConfirmOpen(open); }}>
+                <Dialog.Portal>
+                    <Dialog.Overlay className="dialog-overlay" />
+                    <Dialog.Content className="dialog-content" aria-describedby={undefined} onOpenAutoFocus={(event) => { event.preventDefault(); cancelButton.current?.focus(); }}>
+                        <Dialog.Title>{draft.recipients.length}명에게 개별 발송할까요?</Dialog.Title>
+                        <dl className="confirm-meta"><dt>보내는 사람</dt><dd>{review?.sender}</dd><dt>제목</dt><dd>{draft.subject.trim()}</dd></dl>
+                        <pre className="body-preview">{draft.body}</pre>
+                        <div className="confirmation-list">
+                            {draft.recipients.map((row) => (
+                                <div className="confirmation-row" key={row.id}>
+                                    <strong>{row.name || row.email}</strong>
+                                    <span>{row.email}</span>
+                                    <small>{review?.rows.find(({ id }) => id === row.id)?.files.map(({ name }) => name).join(', ')}</small>
+                                </div>
+                            ))}
                         </div>
-                    ))}
-                </div>
-                {review?.sharedFiles.length ? (
-                    <label className="checkbox"><input type="checkbox" checked={sharedConfirmed} disabled={busy} onChange={(event) => setSharedConfirmed(event.target.checked)} /> 여러 직원에게 연결된 파일도 확인했어요.</label>
-                ) : null}
-                {notice?.type === 'error' && <p className="form-error" role="alert">{notice.text}</p>}
-                <footer className="dialog-actions">
-                    <button ref={(button) => { button?.setAttribute('autofocus', ''); }} type="button" className="button secondary" disabled={busy} onClick={() => confirmDialog.current?.close()}>검수로 돌아가기</button>
-                    <button className="button primary" disabled={busy || !review?.id || (review.sharedFiles.length > 0 && !sharedConfirmed)} onClick={() => void start()}><Send size={16} /> {draft.recipients.length}명에게 개별 발송</button>
-                </footer>
-            </dialog>
+                        {review?.sharedFiles.length ? (
+                            <label className="checkbox">
+                                <Checkbox.Root className="checkbox-box" checked={sharedConfirmed} disabled={busy} onCheckedChange={(checked) => setSharedConfirmed(checked === true)}>
+                                    <Checkbox.Indicator><Check size={13} strokeWidth={3} /></Checkbox.Indicator>
+                                </Checkbox.Root>
+                                여러 직원에게 연결된 파일도 확인했어요.
+                            </label>
+                        ) : null}
+                        {notice?.type === 'error' && <p className="form-error" role="alert">{notice.text}</p>}
+                        <footer className="dialog-actions">
+                            <Dialog.Close asChild><button ref={cancelButton} type="button" className="button secondary" disabled={busy}>검수로 돌아가기</button></Dialog.Close>
+                            <button className="button primary" disabled={busy || !review?.id || (review.sharedFiles.length > 0 && !sharedConfirmed)} onClick={() => void start()}><Send size={16} /> {draft.recipients.length}명에게 개별 발송</button>
+                        </footer>
+                    </Dialog.Content>
+                </Dialog.Portal>
+            </Dialog.Root>
         </div>
     );
 }

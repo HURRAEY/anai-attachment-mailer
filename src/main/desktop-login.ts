@@ -41,7 +41,7 @@ export async function acquireDesktopToken({ client, scopes, openBrowser, signal,
 
         const code = incoming.searchParams.get('code');
         response.writeHead(200, { 'Content-Type': 'text/plain; charset=utf-8', 'Cache-Control': 'no-store' });
-        response.end(code ? 'AnAI 메일 발송기로 돌아가 주세요.' : '회사 계정 연결을 완료하지 못했습니다. AnAI 메일 발송기로 돌아가 주세요.');
+        response.end(code ? '첨부 메일 발송기로 돌아가 주세요.' : '회사 계정 연결을 완료하지 못했습니다. 첨부 메일 발송기로 돌아가 주세요.');
 
         if (code) callback.resolve(code);
         else callback.reject(new InputError('회사 계정 인증이 취소됐거나 회사 정책으로 제한됐습니다.'));

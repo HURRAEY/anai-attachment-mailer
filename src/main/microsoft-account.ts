@@ -8,7 +8,8 @@ import { graphBaseUrl } from './graph';
 import { InputError } from './input-error';
 import type { ApprovedBatch } from './review';
 
-const scopes = ['User.Read', 'Mail.Send'];
+// Mail.ReadWrite는 3MB 이상 첨부용 초안과, 발송 후 자동 반송 알림 조회에만 쓴다. 앱은 메일을 지우거나 수정하지 않는다.
+const scopes = ['User.Read', 'Mail.Send', 'Mail.ReadWrite'];
 const profileSchema = z.object({
     displayName: z.string().nullish(),
     mail: z.email().nullish(),
@@ -125,6 +126,19 @@ export class MicrosoftAccount {
             throw new InputError('회사 발신 주소가 바뀌었습니다. 남은 행은 새로 검수해 주세요.');
         }
 
+        return this.acquireToken();
+    }
+
+    // 발송 승인본 없이 로그인한 계정의 토큰만 필요할 때(반송 확인) 사용한다.
+    async getOwnerToken(owner: string): Promise<string> {
+        if (this.requireIdentity().owner !== owner) throw new InputError('이 작업을 만든 계정으로 다시 로그인해 주세요.');
+
+        return this.acquireToken();
+    }
+
+    private async acquireToken(): Promise<string> {
+        if (!this.account || !this.client) throw new InputError('Microsoft 계정으로 먼저 로그인해 주세요.');
+
         try {
             const result = await this.client.acquireTokenSilent({
                 account: this.account,
@@ -133,7 +147,7 @@ export class MicrosoftAccount {
 
             return result.accessToken;
         } catch {
-            throw new InputError('회사 계정 세션이 만료됐습니다. 다시 로그인한 뒤 발송을 재개해 주세요.');
+            throw new InputError('Microsoft 계정 세션이 만료됐습니다. 다시 로그인해 주세요.');
         }
     }
 }

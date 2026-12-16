@@ -15,12 +15,14 @@ interface StoredBatch {
     snapshot: Uint8Array | null;
     note: string | null;
     retryAt: number;
+    deliveryCheckedAt: string | null;
 }
 
 interface StoredRow {
     id: string;
     status: DeliveryStatus;
     note: string | null;
+    delivery: DeliveryRow['delivery'];
 }
 
 interface BatchDetails {
@@ -63,6 +65,9 @@ export class BatchStore {
             CREATE INDEX IF NOT EXISTS deliveries_by_position ON deliveries(batchId, position);
         `);
 
+        this.addColumn('batches', 'deliveryCheckedAt', 'TEXT');
+        this.addColumn('deliveries', 'delivery', 'TEXT');
+
         this.transaction(() => {
             this.db.prepare(`
                 UPDATE batches SET note = ?
@@ -71,6 +76,11 @@ export class BatchStore {
             this.db.prepare("UPDATE deliveries SET status = 'unknown', note = ? WHERE status = 'sending'").run(interrupted);
             this.purgeSettledSnapshots();
         });
+    }
+
+    private addColumn(table: string, column: string, type: string): void {
+        const columns = this.db.prepare('PRAGMA table_info(' + table + ')').all() as Array<{ name: string }>;
+        if (!columns.some(({ name }) => name === column)) this.db.exec('ALTER TABLE ' + table + ' ADD COLUMN ' + column + ' ' + type);
     }
 
     close(): void {
@@ -118,7 +128,7 @@ export class BatchStore {
     }
 
     private read({ id, owner }: { id: string; owner: string }): StoredBatch {
-        const record = this.db.prepare('SELECT id, createdAt, details, snapshot, note, retryAt FROM batches WHERE id = ? AND owner = ?')
+        const record = this.db.prepare('SELECT id, createdAt, details, snapshot, note, retryAt, deliveryCheckedAt FROM batches WHERE id = ? AND owner = ?')
             .get(id, owner) as StoredBatch | undefined;
         if (!record) throw new InputError('이 회사 계정에서 작업을 찾을 수 없습니다.');
         return record;
@@ -131,7 +141,7 @@ export class BatchStore {
     async get({ id, owner }: { id: string; owner: string }): Promise<Batch> {
         const entry = this.read({ id, owner });
         const details = await this.decode<BatchDetails>(entry.details);
-        const statuses = this.db.prepare('SELECT id, status, note FROM deliveries WHERE batchId = ? ORDER BY position')
+        const statuses = this.db.prepare('SELECT id, status, note, delivery FROM deliveries WHERE batchId = ? ORDER BY position')
             .all(id) as unknown as StoredRow[];
         const byId = new Map(statuses.map((row) => [row.id, row]));
         const rows = details.rows.map((row): DeliveryRow => {
@@ -150,6 +160,7 @@ export class BatchStore {
             running: false,
             stopping: false,
             note: entry.note,
+            deliveryCheckedAt: entry.deliveryCheckedAt,
             rows,
         };
     }
@@ -192,6 +203,14 @@ export class BatchStore {
             if (result.changes !== 1) throw new Error('발송 상태 전이가 일치하지 않습니다.');
 
             if (status !== 'sending' && status !== 'queued') this.purgeSettledSnapshots(batchId);
+        });
+    }
+
+    recordDelivery({ batchId, results }: { batchId: string; results: Array<{ id: string; delivery: 'bounced' | 'clear' }> }): void {
+        this.transaction(() => {
+            const update = this.db.prepare("UPDATE deliveries SET delivery = ? WHERE batchId = ? AND id = ? AND status = 'accepted'");
+            for (const { id, delivery } of results) update.run(delivery, batchId, id);
+            this.db.prepare('UPDATE batches SET deliveryCheckedAt = ? WHERE id = ?').run(new Date().toISOString(), batchId);
         });
     }
 

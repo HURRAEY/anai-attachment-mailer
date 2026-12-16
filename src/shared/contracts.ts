@@ -21,6 +21,7 @@ export const draftSchema = z.object({
     subject: z.string(),
     body: z.string(),
     folderId: z.uuid().optional(),
+    commonAttachments: z.array(attachmentSchema).optional(),
     recipients: z.array(recipientSchema),
 });
 
@@ -84,6 +85,8 @@ export interface DeliveryRow {
     files: string[];
     status: DeliveryStatus;
     note: string | null;
+    // 반송 확인 결과: 'bounced'는 배달 실패 알림이 온 상태, 'clear'는 확인 시점까지 반송이 없는 상태, null은 아직 확인 전이다.
+    delivery: 'bounced' | 'clear' | null;
 }
 
 export interface BatchSummary {
@@ -100,6 +103,7 @@ export interface Batch extends BatchSummary {
     running: boolean;
     stopping: boolean;
     note: string | null;
+    deliveryCheckedAt: string | null;
 }
 
 export interface MailerApi {
