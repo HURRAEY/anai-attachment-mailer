@@ -29,9 +29,8 @@ function readHeaders(row: Row): { name?: number; email: number; attachments: num
     });
 
     const email = headerIndexes.get('이메일');
-    const firstAttachment = headerIndexes.get('첨부파일1');
-    if (!email || !firstAttachment) {
-        throw new InputError('첫 시트의 첫 줄에 이메일과 첨부파일1 열을 넣어 주세요. 앱에서 엑셀 양식을 저장할 수 있습니다.');
+    if (!email) {
+        throw new InputError('첫 시트의 첫 줄에 이메일 열을 넣어 주세요. 앱에서 엑셀 양식을 저장할 수 있습니다.');
     }
 
     const attachments = [...headerIndexes]

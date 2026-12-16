@@ -3,7 +3,7 @@ import { mkdtemp, mkdir, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import ExcelJS from 'exceljs';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Draft } from '../src/shared/contracts';
 import { FileCatalog } from '../src/main/files';
 import { createGraphPayload, submitToGraph } from '../src/main/graph';
@@ -11,6 +11,10 @@ import { reviewMail } from '../src/main/review';
 import { importRecipients, saveWorkbookTemplate } from '../src/main/workbook';
 
 let scratch: string;
+vi.mock('../src/main/email-domain', () => ({
+    checkMailDomain: async (domain: string) => domain.endsWith('.invalid') ? 'missing' : 'ok',
+}));
+
 const identity = { owner: 'operator', email: 'operator@an-ai.ai' };
 
 beforeEach(async () => { scratch = await mkdtemp(join(tmpdir(), 'anai-mail-input-')); });
@@ -212,5 +216,55 @@ describe('review and Graph payload', () => {
 
         expect(review.rows[0]?.issues).toEqual([]);
         expect(review.rows[1]?.issues.join(' ')).toContain('용량 초과');
+    });
+
+    it('allows recipients without attachments and adds common attachments to everyone once', async () => {
+        await Promise.all([
+            writeFile(join(scratch, '개인.pdf'), '개인'),
+            writeFile(join(scratch, '공통.pdf'), '공통'),
+        ]);
+        const catalog = new FileCatalog();
+        const folder = await catalog.selectFolder(scratch);
+        const common = catalog.selectAttachment(join(scratch, '공통.pdf'));
+        const { review, approval } = await reviewMail({
+            draft: {
+                folderId: folder.id, subject: '제목', body: '본문', commonAttachments: [common],
+                recipients: [
+                    { id: randomUUID(), name: '가', email: 'a@example.com', attachments: [] },
+                    { id: randomUUID(), name: '나', email: 'b@example.com', attachments: [{ name: '개인.pdf' }, { name: '공통.pdf' }] },
+                ],
+            },
+            identity, catalog,
+        });
+
+        expect(review.issues).toEqual([]);
+        expect(review.rows.map(({ issues }) => issues)).toEqual([[], []]);
+        expect(approval?.recipients.map(({ attachments }) => attachments.map(({ name }) => name))).toEqual([['공통.pdf'], ['개인.pdf', '공통.pdf']]);
+        expect(review.sharedFiles).toEqual([]);
+
+        const noFiles = await reviewMail({
+            draft: { subject: '제목', body: '본문', recipients: [{ id: randomUUID(), name: '다', email: 'c@example.com', attachments: [] }] },
+            identity, catalog,
+        });
+        expect(noFiles.approval?.recipients[0]?.attachments).toEqual([]);
+    });
+
+    it('flags malformed addresses and domains that cannot receive mail', async () => {
+        const catalog = new FileCatalog();
+        const { review } = await reviewMail({
+            draft: {
+                subject: '제목', body: '본문',
+                recipients: [
+                    { id: randomUUID(), name: '가', email: 'person@gmial.invalid', attachments: [] },
+                    { id: randomUUID(), name: '나', email: 'no-at-sign.example.com', attachments: [] },
+                    { id: randomUUID(), name: '다', email: 'ok@example.com', attachments: [] },
+                ],
+            },
+            identity, catalog,
+        });
+
+        expect(review.rows[0]?.issues.join(' ')).toContain('받을 수 없는 도메인');
+        expect(review.rows[1]?.issues.join(' ')).toContain('형식');
+        expect(review.rows[2]?.issues).toEqual([]);
     });
 });

@@ -4,9 +4,10 @@ import { fileURLToPath } from 'node:url';
 import { app, BrowserWindow, dialog, ipcMain, safeStorage, shell } from 'electron';
 import { z } from 'zod';
 import { configSchema, confirmSchema, draftSchema } from '../shared/contracts';
-import type { Configuration } from '../shared/contracts';
+import type { Batch, Configuration } from '../shared/contracts';
 import { BatchRunner } from './batch-runner';
 import { BatchStore } from './batch-store';
+import { findBouncedAddresses } from './bounces';
 import { FileCatalog } from './files';
 import { submitToGraph } from './graph';
 import { InputError } from './input-error';
@@ -18,6 +19,7 @@ import { importRecipients, saveWorkbookTemplate } from './workbook';
 declare const __ANAI_COMPANY_CONFIGURATION__: Configuration | null;
 
 const directory = dirname(fileURLToPath(import.meta.url));
+const deliveryCheckDelays = [30_000, 120_000, 300_000, 600_000];
 const openableExtensions = new Set(['.pdf', '.txt', '.csv', '.docx', '.xlsx', '.pptx', '.jpg', '.jpeg', '.png']);
 let window: BrowserWindow | null = null;
 let closeReady = false;
@@ -30,7 +32,7 @@ function createWindow(): void {
         minWidth: 940,
         minHeight: 690,
         backgroundColor: '#f4f7f5',
-        title: 'AnAI 사내 메일 발송기',
+        title: '첨부 메일 발송기',
         webPreferences: {
             preload: join(directory, '../preload/index.cjs'),
             nodeIntegration: false,
@@ -102,12 +104,44 @@ function attachHandlers(): { store: BatchStore; runner: BatchRunner; cancelSignI
         },
     });
     const catalog = new FileCatalog();
-    const runner = new BatchRunner({
+    const publishBatch = (batch: Batch) => {
+        if (!window?.isDestroyed()) window?.webContents.send('mail:batch-changed', batch);
+    };
+
+    // 반송 알림은 발송 뒤 몇 분 늦게 도착할 수 있어 발송이 끝난 뒤 정해진 간격으로 다시 확인한다.
+    const deliveryChecks = new Map<string, NodeJS.Timeout[]>();
+    const checkDelivery = async (id: string) => {
+        try {
+            const { owner } = account.requireIdentity();
+            const batch = await store.get({ id, owner });
+            const accepted = batch.rows.filter(({ status }) => status === 'accepted');
+            if (accepted.length === 0) return;
+
+            const bounced = await findBouncedAddresses({
+                token: await account.getOwnerToken(owner),
+                since: batch.createdAt,
+                emails: accepted.map(({ email }) => email),
+            });
+            store.recordDelivery({
+                batchId: id,
+                results: accepted.map((row) => ({ id: row.id, delivery: bounced.has(row.email.toLowerCase()) ? 'bounced' : 'clear' })),
+            });
+            publishBatch(await runner.get({ id, owner }));
+        } catch {
+            // 로그아웃 상태이거나 받은편지함을 읽지 못하면 접수 상태 그대로 두고 다음 확인 때 다시 시도한다.
+        }
+    };
+    const scheduleDeliveryChecks = (id: string) => {
+        deliveryChecks.get(id)?.forEach(clearTimeout);
+        deliveryChecks.set(id, deliveryCheckDelays.map((ms) => setTimeout(() => void checkDelivery(id), ms).unref()));
+    };
+    const runner: BatchRunner = new BatchRunner({
         store,
         getToken: (batch) => account.getToken(batch),
         submit: submitToGraph,
         notify: (batch) => {
-            if (!window?.isDestroyed()) window?.webContents.send('mail:batch-changed', batch);
+            publishBatch(batch);
+            if (!batch.running && batch.rows.some(({ status }) => status === 'accepted')) scheduleDeliveryChecks(batch.id);
         },
     });
 
@@ -154,7 +188,7 @@ function attachHandlers(): { store: BatchStore; runner: BatchRunner; cancelSignI
             if (!window) return false;
             const result = await dialog.showSaveDialog(window, {
                 title: '수신자 엑셀 양식 저장',
-                defaultPath: 'AnAI-수신자-양식.xlsx',
+                defaultPath: '수신자-양식.xlsx',
                 filters: [{ name: 'Excel 통합 문서', extensions: ['xlsx'] }],
             });
             if (result.canceled || !result.filePath) return false;
@@ -227,7 +261,12 @@ function attachHandlers(): { store: BatchStore; runner: BatchRunner; cancelSignI
         },
     });
     register({ channel: 'list-batches', schema: noInput, action: () => store.list(account.requireIdentity().owner) });
-    register({ channel: 'get-batch', schema: idInput, action: (id) => runner.get({ id, owner: account.requireIdentity().owner }) });
+    register({
+        channel: 'get-batch', schema: idInput, action: (id) => {
+            void checkDelivery(id);
+            return runner.get({ id, owner: account.requireIdentity().owner });
+        },
+    });
     register({
         channel: 'resume-batch', schema: idInput, action: (id) => {
             ensureIdle();
@@ -265,7 +304,7 @@ if (!app.requestSingleInstanceLock()) {
         });
     }).catch((error: unknown) => {
         console.error('Could not open the mailer:', error instanceof Error ? error.name : 'UnknownError');
-        dialog.showErrorBox('AnAI 사내 메일 발송기', '작업 기록을 열지 못했습니다. 앱을 종료한 뒤 다시 시도해 주세요.');
+        dialog.showErrorBox('첨부 메일 발송기', '작업 기록을 열지 못했습니다. 앱을 종료한 뒤 다시 시도해 주세요.');
         app.quit();
     });
 
