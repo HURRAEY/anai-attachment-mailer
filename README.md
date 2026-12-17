@@ -61,6 +61,26 @@ PDF와 엑셀 등 일반 문서는 연결 프로그램에서 열고, 그 외 파
 
 로그인은 앱 실행 중 메모리에 유지됩니다. 작업 기록은 PC의 앱 데이터 폴더에 저장하며 승인본과 결과의 상세 정보는 운영체제 보호 기능으로 암호화합니다. 미전송 행이 모두 처리되면 작업 기록에서 재개용 본문과 첨부 경로를 정리합니다. 파일 원본은 앱 데이터 폴더에 복사하지 않습니다.
 
+## Google 로그인 설정 (선택, 배포 담당자 1회)
+
+Google 계정(Gmail, Google Workspace)으로 발송하려면 Google Cloud에서 OAuth 클라이언트를 만들어 두어야 합니다. 설정하지 않으면 Google 로그인 버튼은 비활성으로 표시됩니다.
+
+1. [Google Cloud Console](https://console.cloud.google.com/)에서 프로젝트를 만들고 **Gmail API**를 사용 설정합니다.
+2. **OAuth 동의 화면**을 만듭니다. 조직 안에서만 쓰면 `내부`, 그 밖이면 `외부`를 고릅니다. `외부`는 처음에 `테스트` 상태라서 테스트 사용자로 등록한 계정만 로그인할 수 있고 로그인이 7일마다 풀립니다.
+3. 범위(scope)에 `https://www.googleapis.com/auth/gmail.send` 하나만 추가합니다. 앱은 Gmail 메일을 읽지 않습니다.
+4. **사용자 인증 정보**에서 `OAuth 클라이언트 ID`를 만들고 유형은 `데스크톱 앱`을 고릅니다.
+5. 발급된 클라이언트 ID와 클라이언트 보안 비밀을 `.env.company.local`에 넣습니다.
+
+```dotenv
+MAIL_GOOGLE_CLIENT_ID=
+MAIL_GOOGLE_CLIENT_SECRET=
+```
+
+- 데스크톱 앱의 클라이언트 보안 비밀은 설치본에 들어가는 공개 값이며 사용자 비밀번호가 아닙니다.
+- `gmail.send`는 Google의 민감한 범위라서 외부 사용자에게 널리 배포하려면 Google의 앱 확인 절차가 필요합니다.
+- Google 로그인은 반송 알림을 읽지 않으므로 발송 결과가 `접수`까지만 표시됩니다. 도착 여부는 Gmail에서 확인합니다.
+- 큰 첨부는 Gmail 한도에 맞춰 메일 하나당 합계 18 MB까지 보냅니다.
+
 ## 개발과 설치본
 
 Node.js 22.12 이상과 pnpm 11.9를 사용합니다.
@@ -77,7 +97,7 @@ pnpm test:ui
 
 `pnpm package:win`은 Windows x64 설치 파일(exe)을, `pnpm package:mac`은 macOS dmg(Apple Silicon, Intel)를 `release/`에 만듭니다. Windows 파일은 어느 PC에서든 만들 수 있고 dmg는 macOS에서 빌드합니다. 코드 서명과 공증은 포함돼 있지 않아 처음 실행할 때 경고가 나올 수 있습니다(Windows는 `추가 정보`, `실행`, macOS는 우클릭, `열기`). 별도 API 서버나 메일 발송 서버를 설치할 필요는 없습니다.
 
-설치본을 만들 때는 프로젝트 루트의 `.env.company.local`에 앱의 공개 클라이언트 ID를 입력합니다. 테넌트 ID는 필요 없습니다. 자체 앱 등록을 쓰려면 이 값만 바꿔 빌드합니다.
+설치본을 만들 때는 프로젝트 루트의 `.env.company.local`에 앱의 공개 클라이언트 ID를 입력합니다. 테넌트 ID는 필요 없습니다. 자체 앱 등록을 쓰려면 이 값만 바꿔 빌드합니다. Google 로그인만 쓰려면 위 `MAIL_GOOGLE_*` 값만 넣어도 됩니다.
 
 ```dotenv
 MAIL_CLIENT_ID=
