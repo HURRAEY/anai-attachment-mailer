@@ -251,7 +251,7 @@ function attachHandlers(): { store: BatchStore; runner: BatchRunner; cancelSignI
             const approval = reviewed.approval;
             starting = true;
             try {
-                if (!(await safeStorage.isAsyncEncryptionAvailable())) throw new InputError('Windows의 사용자 데이터 보호 기능을 확인해 주세요.');
+                if (!(await safeStorage.isAsyncEncryptionAvailable())) throw new InputError('운영체제의 사용자 데이터 보호 기능(Windows 데이터 보호, macOS 키체인)을 확인해 주세요.');
                 await store.create(approval);
                 reviewed = null;
                 return await runner.run({ id: approval.id, owner: identity.owner });
