@@ -4,19 +4,23 @@ import { fileURLToPath } from 'node:url';
 import { app, BrowserWindow, dialog, ipcMain, safeStorage, shell } from 'electron';
 import { z } from 'zod';
 import { configSchema, confirmSchema, draftSchema } from '../shared/contracts';
-import type { Batch, Configuration } from '../shared/contracts';
+import type { ApprovalGuide, Batch, Configuration, GoogleConfiguration, Provider, SignInResult } from '../shared/contracts';
+import { AccountHub } from './accounts';
 import { BatchRunner } from './batch-runner';
 import { BatchStore } from './batch-store';
 import { findBouncedAddresses } from './bounces';
+import { submitToGmail } from './gmail';
+import { GoogleAccount } from './google-account';
 import { FileCatalog } from './files';
 import { submitToGraph } from './graph';
-import { InputError } from './input-error';
+import { ApprovalRequiredError, InputError } from './input-error';
 import { MicrosoftAccount } from './microsoft-account';
 import { reviewMail } from './review';
 import type { ApprovedBatch } from './review';
 import { importRecipients, saveWorkbookTemplate } from './workbook';
 
 declare const __MAILER_CONFIGURATION__: Configuration | null;
+declare const __GOOGLE_CONFIGURATION__: GoogleConfiguration | null;
 
 const directory = dirname(fileURLToPath(import.meta.url));
 const deliveryCheckDelays = [30_000, 120_000, 300_000, 600_000];
@@ -96,12 +100,30 @@ function attachHandlers(): { store: BatchStore; runner: BatchRunner; cancelSignI
         },
     });
 
-    const account = new MicrosoftAccount({
-        config: __MAILER_CONFIGURATION__ ?? readConfiguration(configFile),
-        openBrowser: async (url) => {
-            if (new URL(url).origin !== 'https://login.microsoftonline.com') throw new InputError('Microsoft 로그인 주소를 확인해 주세요.');
-            await shell.openExternal(url);
-        },
+    const openLoginPage = (origin: string) => async (url: string) => {
+        if (new URL(url).origin !== origin) throw new InputError('로그인 주소를 확인해 주세요.');
+        await shell.openExternal(url);
+    };
+    const microsoftConfiguration = __MAILER_CONFIGURATION__ ?? readConfiguration(configFile);
+    const approvalGuide = (provider: Provider): ApprovalGuide | null => {
+        const clientId = provider === 'microsoft' ? microsoftConfiguration?.clientId : __GOOGLE_CONFIGURATION__?.clientId;
+        if (!clientId) return null;
+
+        return {
+            provider,
+            clientId,
+            adminLink: provider === 'microsoft' ? 'https://login.microsoftonline.com/organizations/adminconsent?client_id=' + clientId : null,
+        };
+    };
+    const account = new AccountHub({
+        microsoft: new MicrosoftAccount({
+            config: microsoftConfiguration,
+            openBrowser: openLoginPage('https://login.microsoftonline.com'),
+        }),
+        google: new GoogleAccount({
+            config: __GOOGLE_CONFIGURATION__,
+            openBrowser: openLoginPage('https://accounts.google.com'),
+        }),
     });
     const catalog = new FileCatalog();
     const publishBatch = (batch: Batch) => {
@@ -111,6 +133,9 @@ function attachHandlers(): { store: BatchStore; runner: BatchRunner; cancelSignI
     // 반송 알림은 발송 뒤 몇 분 늦게 도착할 수 있어 발송이 끝난 뒤 정해진 간격으로 다시 확인한다.
     const deliveryChecks = new Map<string, NodeJS.Timeout[]>();
     const checkDelivery = async (id: string) => {
+        // 반송 알림 조회는 Microsoft 계정에서만 지원한다. Gmail은 읽기 권한을 요청하지 않는다.
+        if (account.provider !== 'microsoft') return;
+
         try {
             const { owner } = account.requireIdentity();
             const batch = await store.get({ id, owner });
@@ -138,7 +163,7 @@ function attachHandlers(): { store: BatchStore; runner: BatchRunner; cancelSignI
     const runner: BatchRunner = new BatchRunner({
         store,
         getToken: (batch) => account.getToken(batch),
-        submit: submitToGraph,
+        submit: (request) => (account.provider === 'google' ? submitToGmail : submitToGraph)(request),
         notify: (batch) => {
             publishBatch(batch);
             if (!batch.running && batch.rows.some(({ status }) => status === 'accepted')) scheduleDeliveryChecks(batch.id);
@@ -162,12 +187,24 @@ function attachHandlers(): { store: BatchStore; runner: BatchRunner; cancelSignI
 
     register({
         channel: 'get-company-access', schema: noInput, action: () => ({
-            loginAvailable: account.config !== null,
+            providers: account.availability,
         }),
     });
 
+    async function signInOrRequestApproval(provider: Provider): Promise<SignInResult> {
+        ensureIdle();
+        try {
+            return { status: 'signed-in', account: await account.signIn(provider) };
+        } catch (error) {
+            const guide = approvalGuide(provider);
+            if (error instanceof ApprovalRequiredError && guide) return { status: 'approval-required', guide };
+            throw error;
+        }
+    }
+
     register({ channel: 'get-account', schema: noInput, action: () => account.profile });
-    register({ channel: 'sign-in', schema: noInput, action: () => { ensureIdle(); return account.signIn(); } });
+    register({ channel: 'sign-in', schema: z.enum(['microsoft', 'google']), action: (provider) => signInOrRequestApproval(provider) });
+    register({ channel: 'get-approval-guide', schema: z.enum(['microsoft', 'google']), action: (provider) => approvalGuide(provider) });
     register({ channel: 'cancel-sign-in', schema: noInput, action: () => account.cancelSignIn() });
     register({
         channel: 'sign-out', schema: noInput, action: () => {
