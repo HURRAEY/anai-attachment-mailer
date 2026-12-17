@@ -131,7 +131,7 @@ describe('Recipient deliveries', () => {
         await runner.run(batch);
         await runner.waitForIdle();
         expect(called).toEqual(['example-2@example.com']);
-        await expect(store.get({ id: batch.id, owner: 'other account' })).rejects.toThrow('회사 계정');
+        await expect(store.get({ id: batch.id, owner: 'other account' })).rejects.toThrow('이 계정에서');
     });
 
     it('stores bounce check results only for accepted rows and keeps them after reopening', async () => {

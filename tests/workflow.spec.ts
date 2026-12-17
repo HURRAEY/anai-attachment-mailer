@@ -14,7 +14,7 @@ test.beforeEach(async ({ page }) => {
         let startCount = 0;
         let lastReview: Draft | null = null;
         const configured = new URL(window.location.href).searchParams.get('unconfigured') !== '1';
-        const operator: Account = { email: 'operator@example.com', name: '예시 담당자' };
+        const operator: Account = { email: 'operator@example.com', name: '예시 담당자', provider: 'microsoft' };
         let account: Account | null = configured ? operator : null;
         let loginCount = 0;
         let history: BatchSummary[] = [];
@@ -22,15 +22,16 @@ test.beforeEach(async ({ page }) => {
         const listeners = new Set<(next: Batch) => void>();
 
         const mock: MailerApi = {
-            getCompanyAccess: async () => ({ loginAvailable: configured }),
+            getCompanyAccess: async () => ({ providers: { microsoft: configured, google: configured } }),
             getAccount: async () => account,
             cancelSignIn: async () => undefined,
-            signIn: async () => {
-                if (!configured) throw new Error('이 설치본에는 Microsoft 로그인 정보가 없습니다. 배포 담당자에게 로그인 설정이 포함된 설치본을 요청해 주세요.');
+            signIn: async (provider) => {
+                if (!configured) throw new Error('이 설치본에는 로그인 정보가 없습니다.');
                 loginCount++;
-                account = operator;
-                return operator;
+                account = provider === 'google' ? { email: 'operator@gmail.example', name: '구글 담당자', provider } : operator;
+                return { status: 'signed-in', account };
             },
+            getApprovalGuide: async (provider) => ({ provider, clientId: 'client-id', adminLink: provider === 'microsoft' ? 'https://login.microsoftonline.com/organizations/adminconsent?client_id=client-id' : null }),
             signOut: async () => { account = null; },
             importExcel: async () => ({ name: '수신자_예시.xlsx', recipients: rows }),
             saveTemplate: async () => true,
@@ -170,12 +171,36 @@ test('starts company login directly without showing registration fields', async 
     expect(await page.evaluate(() => Reflect.get(window, 'testState').loginCount)).toBe(1);
 });
 
+test('signs in with Google and shows the Google address as the sender', async ({ page }) => {
+    await page.goto('/');
+    await page.getByRole('button', { name: '로그아웃' }).click();
+
+    await page.getByRole('button', { name: 'Google로 로그인' }).click();
+    await expect(page.getByTitle('operator@gmail.example', { exact: true })).toBeVisible();
+    await expect(page.getByText('operator@gmail.example').first()).toBeVisible();
+});
+
+test('shows the administrator approval request and copies it', async ({ page, context }) => {
+    await context.grantPermissions(['clipboard-read', 'clipboard-write']);
+    await page.goto('/');
+    await page.getByRole('button', { name: '로그아웃' }).click();
+
+    await page.getByRole('button', { name: '로그인이 안 되나요?' }).click();
+    const dialog = page.getByRole('dialog');
+    await expect(dialog.getByText('조직 관리자의 승인이 필요해요')).toBeVisible();
+    await expect(dialog.getByText('adminconsent?client_id=client-id', { exact: false })).toBeVisible();
+
+    await dialog.getByRole('button', { name: '요청 내용 복사' }).click();
+    await expect(dialog.getByRole('button', { name: '복사했어요' })).toBeVisible();
+    expect(await page.evaluate(() => navigator.clipboard.readText())).toContain('Mail.Send');
+});
+
 test('explains missing company registration while keeping local review available', async ({ page }) => {
     await page.goto('/?unconfigured=1');
-    await expect(page.getByText('이 설치본에는 Microsoft 로그인 정보가 없습니다.', { exact: false })).toBeVisible();
+    await expect(page.getByText('이 설치본에는 로그인 정보가 없습니다.', { exact: false })).toBeVisible();
 
-    await page.getByRole('button', { name: 'Microsoft로 로그인' }).click();
-    await expect(page.getByRole('alert')).toContainText('배포 담당자에게 로그인 설정이 포함된 설치본을 요청해 주세요.');
+    await expect(page.getByRole('button', { name: 'Microsoft로 로그인' })).toBeDisabled();
+    await expect(page.getByRole('button', { name: 'Google로 로그인' })).toBeDisabled();
     await expect(page.getByRole('dialog')).toHaveCount(0);
     await page.getByRole('button', { name: /수신자 엑셀/ }).click();
     await expect(page.locator('main').getByRole('button', { name: '첨부 검수' })).toBeEnabled();
