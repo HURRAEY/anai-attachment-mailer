@@ -62,7 +62,7 @@ function classify(response: Response): Submission | null {
     }
 
     if (status === 401 || status === 403) {
-        return { type: 'auth', note: '회사 계정 로그인 또는 발신 권한을 확인해 주세요. (HTTP ' + status + ')' };
+        return { type: 'auth', note: '계정 로그인 또는 발신 권한을 확인해 주세요. (HTTP ' + status + ')' };
     }
 
     if (status >= 400 && status < 500 && status !== 408) {

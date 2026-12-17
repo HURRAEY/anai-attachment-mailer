@@ -130,7 +130,7 @@ export class BatchStore {
     private read({ id, owner }: { id: string; owner: string }): StoredBatch {
         const record = this.db.prepare('SELECT id, createdAt, details, snapshot, note, retryAt, deliveryCheckedAt FROM batches WHERE id = ? AND owner = ?')
             .get(id, owner) as StoredBatch | undefined;
-        if (!record) throw new InputError('이 회사 계정에서 작업을 찾을 수 없습니다.');
+        if (!record) throw new InputError('이 계정에서 작업을 찾을 수 없습니다.');
         return record;
     }
 

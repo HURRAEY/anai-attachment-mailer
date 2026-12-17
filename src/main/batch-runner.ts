@@ -159,7 +159,7 @@ export class BatchRunner {
             try {
                 token = await this.deps.getToken(batch);
             } catch (error) {
-                store.setPause({ id: batchId, note: error instanceof InputError ? error.message : '회사 계정에 다시 로그인해 주세요.' });
+                store.setPause({ id: batchId, note: error instanceof InputError ? error.message : '계정에 다시 로그인해 주세요.' });
                 return false;
             }
 
