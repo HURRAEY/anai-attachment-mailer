@@ -15,9 +15,9 @@ vi.mock('../src/main/email-domain', () => ({
     checkMailDomain: async (domain: string) => domain.endsWith('.invalid') ? 'missing' : 'ok',
 }));
 
-const identity = { owner: 'operator', email: 'operator@an-ai.ai' };
+const identity = { owner: 'operator', email: 'operator@example.com' };
 
-beforeEach(async () => { scratch = await mkdtemp(join(tmpdir(), 'anai-mail-input-')); });
+beforeEach(async () => { scratch = await mkdtemp(join(tmpdir(), 'mailer-input-')); });
 afterEach(async () => { await rm(scratch, { recursive: true, force: true }); });
 
 describe('Excel input', () => {
@@ -27,15 +27,15 @@ describe('Excel input', () => {
         const sheet = workbook.addWorksheet('테스트');
 
         sheet.addRow(['첨부파일2', '수신자명', '첨부파일1', '이메일', '첨부파일3']);
-        sheet.addRow(['가_2.xlsx', '가람', '가.pdf', 'example-a@an-ai.ai', '가_3.txt']);
+        sheet.addRow(['가_2.xlsx', '가람', '가.pdf', 'example-a@example.com', '가_3.txt']);
         sheet.addRow([]);
-        sheet.addRow(['', '나래', '나.pdf', { text: 'example-b@an-ai.ai', hyperlink: 'mailto:example-b@an-ai.ai' }]);
+        sheet.addRow(['', '나래', '나.pdf', { text: 'example-b@example.com', hyperlink: 'mailto:example-b@example.com' }]);
         await workbook.xlsx.writeFile(path);
 
         const imported = await importRecipients(path);
         expect(imported.map(({ id: _id, ...row }) => row)).toEqual([
-            { sourceRow: 2, name: '가람', email: 'example-a@an-ai.ai', attachments: [{ name: '가.pdf' }, { name: '가_2.xlsx' }, { name: '가_3.txt' }] },
-            { sourceRow: 4, name: '나래', email: 'example-b@an-ai.ai', attachments: [{ name: '나.pdf' }] },
+            { sourceRow: 2, name: '가람', email: 'example-a@example.com', attachments: [{ name: '가.pdf' }, { name: '가_2.xlsx' }, { name: '가_3.txt' }] },
+            { sourceRow: 4, name: '나래', email: 'example-b@example.com', attachments: [{ name: '나.pdf' }] },
         ]);
     });
 
@@ -53,7 +53,7 @@ describe('Excel input', () => {
         const workbook = new ExcelJS.Workbook();
         const sheet = workbook.addWorksheet('테스트');
         sheet.addRow(['이메일', '첨부파일1']);
-        sheet.addRow([{ formula: 'A3', result: 'example-a@an-ai.ai' }, '가.pdf']);
+        sheet.addRow([{ formula: 'A3', result: 'example-a@example.com' }, '가.pdf']);
         await workbook.xlsx.writeFile(path);
 
         await expect(importRecipients(path)).rejects.toThrow('A2');
@@ -73,8 +73,8 @@ describe('review and Graph payload', () => {
         const draft: Draft = {
             folderId: folder.id, subject: '제목', body: '본문',
             recipients: [
-                { id: randomUUID(), name: '가', email: ' EXAMPLE-A@an-ai.ai ', attachments: [{ name: '가.PDF' }, { name: '공통.txt' }] },
-                { id: randomUUID(), name: '나', email: 'example-b@an-ai.ai', attachments: [{ name: '나.pdf' }, { name: '공통.txt' }] },
+                { id: randomUUID(), name: '가', email: ' EXAMPLE-A@example.com ', attachments: [{ name: '가.PDF' }, { name: '공통.txt' }] },
+                { id: randomUUID(), name: '나', email: 'example-b@example.com', attachments: [{ name: '나.pdf' }, { name: '공통.txt' }] },
             ],
         };
 
@@ -82,8 +82,8 @@ describe('review and Graph payload', () => {
         expect(review.sharedFiles).toEqual(['공통.txt']);
         expect(review.issues).toEqual([]);
         expect(approval?.recipients.map(({ email, attachments }) => [email, attachments.map(({ name }) => name)])).toEqual([
-            ['example-a@an-ai.ai', ['가.pdf', '공통.txt']],
-            ['example-b@an-ai.ai', ['나.pdf', '공통.txt']],
+            ['example-a@example.com', ['가.pdf', '공통.txt']],
+            ['example-b@example.com', ['나.pdf', '공통.txt']],
         ]);
 
         const offline = await reviewMail({ draft, identity: null, catalog });
@@ -103,8 +103,8 @@ describe('review and Graph payload', () => {
         const draft: Draft = {
             folderId: folder.id, subject: '제목', body: '본문',
             recipients: [
-                { id: randomUUID(), name: '가', email: 'duplicate@an-ai.ai', attachments: [{ name: 'One.pdf' }] },
-                { id: randomUUID(), name: '나', email: 'DUPLICATE@an-ai.ai', attachments: [{ name: '누락.pdf' }] },
+                { id: randomUUID(), name: '가', email: 'duplicate@example.com', attachments: [{ name: 'One.pdf' }] },
+                { id: randomUUID(), name: '나', email: 'DUPLICATE@example.com', attachments: [{ name: '누락.pdf' }] },
                 { id: randomUUID(), name: '다', email: 'not-an-address', attachments: [] },
             ],
         };
@@ -118,7 +118,7 @@ describe('review and Graph payload', () => {
     });
 
     it('serializes checked attachments for exactly one recipient', async () => {
-        const mail = { email: 'example-a@an-ai.ai', subject: '제목', body: '공통\n내용' };
+        const mail = { email: 'example-a@example.com', subject: '제목', body: '공통\n내용' };
         const bytes = Buffer.from('합성 첨부');
         const attachments = [{ name: '가.pdf', mimeType: 'application/pdf', bytes }];
         const payload = createGraphPayload({ mail, attachments: [{ ...attachments[0]!, contentBytes: bytes.toString('base64') }] });
@@ -139,7 +139,7 @@ describe('review and Graph payload', () => {
     });
 
     it('sends 3 MB or larger attachments through a draft and upload session', async () => {
-        const mail = { email: 'example-a@an-ai.ai', subject: '제목', body: '본문' };
+        const mail = { email: 'example-a@example.com', subject: '제목', body: '본문' };
         const big = Buffer.alloc(5_000_000, 1);
         const small = Buffer.from('작은 파일');
         const calls: string[] = [];
@@ -179,7 +179,7 @@ describe('review and Graph payload', () => {
         const calls: string[] = [];
         const result = await submitToGraph({
             token: 'fake',
-            mail: { email: 'example-a@an-ai.ai', subject: '제목', body: '본문' },
+            mail: { email: 'example-a@example.com', subject: '제목', body: '본문' },
             attachments: [{ name: '큰.pdf', mimeType: 'application/pdf', bytes: Buffer.alloc(3_500_000, 1) }],
             request: async (url, init) => {
                 const target = String(url);

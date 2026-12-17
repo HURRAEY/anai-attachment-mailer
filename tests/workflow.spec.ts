@@ -3,9 +3,9 @@ import { expect, test } from '@playwright/test';
 import type { Account, Batch, BatchSummary, Draft, MailerApi, Recipient } from '../src/shared/contracts';
 
 const recipients: Recipient[] = [
-    { id: randomUUID(), sourceRow: 2, name: '예시 직원 A', email: 'example-a@an-ai.ai', attachments: [{ name: '정산_A.pdf' }, { name: '공통_안내.xlsx' }] },
-    { id: randomUUID(), sourceRow: 3, name: '예시 직원 B', email: 'example-b@an-ai.ai', attachments: [{ name: '정산_B.pdf' }] },
-    { id: randomUUID(), sourceRow: 4, name: '예시 직원 C', email: 'example-c@an-ai.ai', attachments: [{ name: '정산_C.pdf' }, { name: '공통_안내.xlsx' }] },
+    { id: randomUUID(), sourceRow: 2, name: '예시 직원 A', email: 'example-a@example.com', attachments: [{ name: '정산_A.pdf' }, { name: '공통_안내.xlsx' }] },
+    { id: randomUUID(), sourceRow: 3, name: '예시 직원 B', email: 'example-b@example.com', attachments: [{ name: '정산_B.pdf' }] },
+    { id: randomUUID(), sourceRow: 4, name: '예시 직원 C', email: 'example-c@example.com', attachments: [{ name: '정산_C.pdf' }, { name: '공통_안내.xlsx' }] },
 ];
 
 test.beforeEach(async ({ page }) => {
@@ -14,7 +14,7 @@ test.beforeEach(async ({ page }) => {
         let startCount = 0;
         let lastReview: Draft | null = null;
         const configured = new URL(window.location.href).searchParams.get('unconfigured') !== '1';
-        const operator: Account = { email: 'operator@an-ai.ai', name: '예시 담당자' };
+        const operator: Account = { email: 'operator@example.com', name: '예시 담당자' };
         let account: Account | null = configured ? operator : null;
         let loginCount = 0;
         let history: BatchSummary[] = [];
@@ -41,7 +41,7 @@ test.beforeEach(async ({ page }) => {
                 lastReview = draft;
                 return {
                     id: reviewId,
-                    sender: account?.email ?? 'operator@an-ai.ai',
+                    sender: account?.email ?? 'operator@example.com',
                     issues: [],
                     sharedFiles: ['공통_안내.xlsx'],
                     rows: draft.recipients.map((row) => ({
@@ -58,7 +58,7 @@ test.beforeEach(async ({ page }) => {
                     id: reviewId,
                     createdAt: new Date().toISOString(),
                     subject: lastReview.subject,
-                    sender: 'operator@an-ai.ai',
+                    sender: 'operator@example.com',
                     total: rows.length,
                     remaining: 1,
                     running: false,
@@ -108,7 +108,7 @@ test('reviews multiple attachments, requires confirmation, and resumes remaining
     page.on('pageerror', (error) => errors.push(error.message));
 
     await page.goto('/');
-    await expect(page.getByTitle('operator@an-ai.ai', { exact: true })).toBeVisible();
+    await expect(page.getByTitle('operator@example.com', { exact: true })).toBeVisible();
     await page.getByLabel('제목', { exact: true }).fill('12월 서류 전달');
     await page.getByLabel('본문', { exact: true }).fill('안녕하세요. 첨부파일을 확인해 주세요.');
     await page.getByRole('button', { name: /수신자 엑셀/ }).click();
@@ -164,7 +164,7 @@ test('starts company login directly without showing registration fields', async 
     await page.getByRole('button', { name: '로그아웃' }).click();
 
     await page.getByRole('button', { name: 'Microsoft로 로그인' }).click();
-    await expect(page.getByTitle('operator@an-ai.ai', { exact: true })).toBeVisible();
+    await expect(page.getByTitle('operator@example.com', { exact: true })).toBeVisible();
     await expect(page.getByLabel('테넌트 ID', { exact: true })).toHaveCount(0);
     await expect(page.getByLabel('앱 ID', { exact: true })).toHaveCount(0);
     expect(await page.evaluate(() => Reflect.get(window, 'testState').loginCount)).toBe(1);
