@@ -4,6 +4,14 @@ const entraId = z.uuid().refine((value) => value !== '00000000-0000-0000-0000-00
 
 export const configSchema = z.object({ clientId: entraId });
 
+export const googleConfigSchema = z.object({
+    clientId: z.string().regex(/^[\w-]+\.apps\.googleusercontent\.com$/),
+    // 데스크톱 앱용 Google 클라이언트 비밀은 설치본에 들어가는 공개 값이며 사용자 비밀번호와 무관하다.
+    clientSecret: z.string().min(1),
+});
+
+export type Provider = 'microsoft' | 'google';
+
 export const attachmentSchema = z.object({
     name: z.string().min(1),
     token: z.uuid().optional(),
@@ -31,18 +39,29 @@ export const confirmSchema = z.object({
 });
 
 export type Configuration = z.infer<typeof configSchema>;
+export type GoogleConfiguration = z.infer<typeof googleConfigSchema>;
 export type Draft = z.infer<typeof draftSchema>;
 export type Recipient = z.infer<typeof recipientSchema>;
 export type Attachment = z.infer<typeof attachmentSchema>;
 export type ConfirmRequest = z.infer<typeof confirmSchema>;
 
+// 조직 관리자가 승인해야 하는 계정이면 승인 요청에 필요한 정보를 돌려준다.
+export interface ApprovalGuide {
+    provider: Provider;
+    clientId: string;
+    adminLink: string | null;
+}
+
+export type SignInResult = { status: 'signed-in'; account: Account } | { status: 'approval-required'; guide: ApprovalGuide };
+
 export interface CompanyAccess {
-    loginAvailable: boolean;
+    providers: Record<Provider, boolean>;
 }
 
 export interface Account {
     email: string;
     name: string;
+    provider: Provider;
 }
 
 export interface ExcelImport {
@@ -108,8 +127,9 @@ export interface Batch extends BatchSummary {
 
 export interface MailerApi {
     getCompanyAccess(): Promise<CompanyAccess>;
+    getApprovalGuide(provider: Provider): Promise<ApprovalGuide | null>;
     getAccount(): Promise<Account | null>;
-    signIn(): Promise<Account>;
+    signIn(provider: Provider): Promise<SignInResult>;
     cancelSignIn(): Promise<void>;
     signOut(): Promise<void>;
     importExcel(): Promise<ExcelImport | null>;

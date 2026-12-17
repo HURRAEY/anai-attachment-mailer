@@ -1,5 +1,5 @@
 import { contextBridge, ipcRenderer } from 'electron';
-import type { Batch, ConfirmRequest, Draft, MailerApi } from './shared/contracts';
+import type { Batch, ConfirmRequest, Draft, MailerApi, Provider } from './shared/contracts';
 
 type Reply<T> = { ok: true; value: T } | { ok: false; message: string };
 
@@ -11,8 +11,9 @@ async function invoke<T>(channel: string, input?: unknown): Promise<T> {
 
 const api: MailerApi = {
     getCompanyAccess: () => invoke('get-company-access'),
+    getApprovalGuide: (provider: Provider) => invoke('get-approval-guide', provider),
     getAccount: () => invoke('get-account'),
-    signIn: () => invoke('sign-in'),
+    signIn: (provider: Provider) => invoke('sign-in', provider),
     cancelSignIn: () => invoke('cancel-sign-in'),
     signOut: () => invoke('sign-out'),
     importExcel: () => invoke('import-excel'),

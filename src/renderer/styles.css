@@ -59,6 +59,7 @@ nav { display: grid; gap: 6px; }
 .breadcrumb span { color: #789185; margin: 0 7px; }
 .session-tools, .actions { display: flex; align-items: center; gap: 8px; }
 .session-tools { min-width: 0; }
+.login-options { display: flex; gap: 8px; }
 .account { display: flex; align-items: center; gap: 8px; min-width: 0; padding-left: 10px; border: 1px solid var(--line); border-radius: 8px; color: var(--muted); font-size: 12px; font-weight: 650; }
 .account-label { max-width: 225px; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 .account-dot { height: 7px; width: 7px; border-radius: 50%; background: #368668; flex-shrink: 0; }
@@ -192,6 +193,7 @@ html:has(.dialog-content) { overflow: hidden; }
 .confirm-meta dt { color: var(--muted); }
 .confirm-meta dd { margin: 0; overflow-wrap: anywhere; }
 .body-preview { margin: 0 0 11px; padding: 8px 10px; max-height: 110px; overflow: auto; background: var(--soft); border-radius: 6px; white-space: pre-wrap; font: inherit; font-size: 13px; }
+.approval-text { max-height: 300px; line-height: 1.6; }
 .confirmation-list { max-height: 190px; overflow: auto; border: 1px solid var(--line); border-radius: 7px; }
 .confirmation-row { display: grid; grid-template-columns: 1fr 1.45fr 1.6fr; gap: 8px; padding: 7px 8px; font-size: 12px; overflow-wrap: anywhere; }
 .confirmation-row:not(:first-child) { border-top: 1px solid var(--line); }
