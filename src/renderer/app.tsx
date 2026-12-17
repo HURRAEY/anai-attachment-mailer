@@ -5,7 +5,8 @@ import {
     ArrowDownToLine, ArrowDownRight, ArrowLeft, ArrowRight, Check, CheckCircle2, ClipboardCheck, FileSpreadsheet,
     FolderOpen, History, LoaderCircle, LogIn, LogOut, Mail, Send, ShieldCheck, X,
 } from 'lucide-react';
-import type { Account, Batch, BatchSummary, CompanyAccess, Draft, Folder, MailerApi, Recipient, Review } from '../shared/contracts';
+import type { Account, ApprovalGuide, Batch, BatchSummary, CompanyAccess, Draft, Folder, MailerApi, Provider, Recipient, Review } from '../shared/contracts';
+import { ApprovalDialog } from './approval-dialog';
 import { DeliveryView } from './delivery-view';
 import { RecipientGrid } from './recipient-grid';
 import { IconButton } from './ui/icon-button';
@@ -33,6 +34,7 @@ export function App({ api }: { api: MailerApi }) {
     const [history, setHistory] = useState<BatchSummary[]>([]);
     const [batches, setBatches] = useState<Record<string, Batch>>({});
     const [selectedId, setSelectedId] = useState<string | null>(null);
+    const [approval, setApproval] = useState<ApprovalGuide | null>(null);
     const [notice, setNotice] = useState<{ type: 'error' | 'success'; text: string } | null>(null);
     const [pending, setPending] = useState('');
     const [sharedConfirmed, setSharedConfirmed] = useState(false);
@@ -161,15 +163,26 @@ export function App({ api }: { api: MailerApi }) {
         changeDraft((current) => ({ ...current, folderId: undefined }));
     }
 
-    async function chooseAccount(): Promise<void> {
+    async function chooseAccount(provider: Provider): Promise<void> {
         await perform('브라우저에서 로그인 대기 중', async () => {
-            const signedIn = await api.signIn();
-            setAccount(signedIn);
+            const result = await api.signIn(provider);
+            if (result.status === 'approval-required') {
+                setApproval(result.guide);
+                return;
+            }
+
+            setAccount(result.account);
             setReview(null);
             setHistory(await api.listBatches());
             setBatches({});
             setSelectedId(null);
         });
+    }
+
+    async function showApprovalGuide(): Promise<void> {
+        const provider: Provider = companyAccess?.providers.microsoft === false ? 'google' : 'microsoft';
+        const guide = await api.getApprovalGuide(provider);
+        if (guide) setApproval(guide);
     }
 
     async function signOut(): Promise<void> {
@@ -227,7 +240,7 @@ export function App({ api }: { api: MailerApi }) {
         });
     }
 
-    const loginText = account ? account.email : 'Microsoft로 로그인';
+    const noLogin = companyAccess !== null && !companyAccess.providers.microsoft && !companyAccess.providers.google;
 
     return (
         <div className="workspace">
@@ -253,11 +266,23 @@ export function App({ api }: { api: MailerApi }) {
                             void api.cancelSignIn().catch((error: unknown) => setNotice({ type: 'error', text: messageOf(error) }));
                         }}>로그인 취소</button>}
                         {account ? (
-                            <div className="account"><span className="account-dot" /> <span className="account-label" title={account.email}>{loginText}</span>
+                            <div className="account"><span className="account-dot" /> <span className="account-label" title={account.email}>{account.email}</span>
                                 <button className="icon-button" title="로그아웃" aria-label="로그아웃" disabled={busy || running} onClick={() => void signOut()}><LogOut size={15} /></button>
                             </div>
                         ) : (
-                            <button className="button secondary" onClick={() => void chooseAccount()} disabled={busy}><LogIn size={16} /> {loginText}</button>
+                            <div className="login-options">
+                                <button className="button secondary" onClick={() => void chooseAccount('microsoft')} disabled={busy || companyAccess?.providers.microsoft === false}
+                                    title={companyAccess?.providers.microsoft === false ? '이 설치본에는 Microsoft 로그인 정보가 없습니다.' : undefined}>
+                                    <LogIn size={16} /> Microsoft로 로그인
+                                </button>
+                                <button className="button secondary" onClick={() => void chooseAccount('google')} disabled={busy || companyAccess?.providers.google !== true}
+                                    title={companyAccess?.providers.google !== true ? '이 설치본에는 Google 로그인 정보가 없습니다.' : undefined}>
+                                    <LogIn size={16} /> Google로 로그인
+                                </button>
+                                <button className="text-button" disabled={busy} onClick={() => void showApprovalGuide().catch((error: unknown) => setNotice({ type: 'error', text: messageOf(error) }))}>
+                                    로그인이 안 되나요?
+                                </button>
+                            </div>
                         )}
                     </div>
                 </header>
@@ -270,8 +295,8 @@ export function App({ api }: { api: MailerApi }) {
                             <div><h1>메일 작성</h1><p>공통 내용을 작성하고 수신자 목록과 첨부파일을 준비하세요.</p></div>
                             <button className="button primary" disabled={busy || running || draft.recipients.length === 0} onClick={() => void validateDraft()}>첨부 검수 <ArrowRight size={17} /></button>
                         </div>
-                        {companyAccess?.loginAvailable === false &&
-                            <p className="notice">이 설치본에는 Microsoft 로그인 정보가 없습니다. 엑셀과 첨부파일 검수는 먼저 해볼 수 있어요.</p>}
+                        {noLogin &&
+                            <p className="notice">이 설치본에는 로그인 정보가 없습니다. 엑셀과 첨부파일 검수는 먼저 해볼 수 있어요.</p>}
                         <div className="compose-grid">
                             <section className="surface compose" aria-labelledby="compose-heading">
                                 <h2 id="compose-heading">공통 메일</h2>
@@ -341,7 +366,9 @@ export function App({ api }: { api: MailerApi }) {
 
                     {page === 'history' && <>
                         <div className="page-heading">
-                            <div><h1>발송 결과</h1><p>접수는 Microsoft가 발송 요청을 받았다는 뜻입니다. 앱이 반송 알림을 자동으로 확인해 반송이 없으면 Sent, 반송이 오면 Failed로 표시합니다.</p></div>
+                            <div><h1>발송 결과</h1><p>{account?.provider === 'google'
+                            ? '접수는 Gmail이 발송 요청을 받았다는 뜻입니다. Google 로그인은 메일을 읽지 않아 반송 확인을 지원하지 않으니, 도착 여부는 Gmail에서 확인해 주세요.'
+                            : '접수는 Microsoft가 발송 요청을 받았다는 뜻입니다. 앱이 반송 알림을 자동으로 확인해 반송이 없으면 Sent, 반송이 오면 Failed로 표시합니다.'}</p></div>
                             <button className="button secondary" disabled={busy} onClick={() => setPage('write')}><ArrowLeft size={16} /> 메일 작성</button>
                         </div>
                         <DeliveryView history={history} batch={activeBatch} busy={busy}
@@ -351,6 +378,7 @@ export function App({ api }: { api: MailerApi }) {
                 </main>
             </div>
 
+            <ApprovalDialog guide={approval} onClose={() => setApproval(null)} />
             <Dialog.Root open={confirmOpen} onOpenChange={(open) => { if (!busy) setConfirmOpen(open); }}>
                 <Dialog.Portal>
                     <Dialog.Overlay className="dialog-overlay" />
