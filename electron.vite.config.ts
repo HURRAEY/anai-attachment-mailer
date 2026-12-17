@@ -4,12 +4,12 @@ import { defineConfig, loadEnv } from 'electron-vite';
 import { loadCompanyConfiguration } from './src/main/company-configuration';
 
 export default defineConfig(({ mode }) => {
-    const env = loadEnv(mode, process.cwd(), 'ANAI_MAIL_');
+    const env = loadEnv(mode, process.cwd(), 'MAIL_');
     const companyConfiguration = loadCompanyConfiguration({ env, required: mode === 'company' });
 
     return {
         main: {
-            define: { __ANAI_COMPANY_CONFIGURATION__: JSON.stringify(companyConfiguration) },
+            define: { __MAILER_CONFIGURATION__: JSON.stringify(companyConfiguration) },
             build: { rollupOptions: { input: resolve('src/main/index.ts'), external: ['node:sqlite'] } },
         },
         preload: {

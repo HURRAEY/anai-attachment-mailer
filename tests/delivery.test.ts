@@ -9,7 +9,7 @@ import { FileCatalog } from '../src/main/files';
 import type { ApprovedBatch } from '../src/main/review';
 import type { Submission } from '../src/main/graph';
 
-const owner = 'AnAI account';
+const owner = 'test account';
 const codec = {
     encrypt: async (value: string): Promise<Buffer> => Buffer.from(value),
     decrypt: async (value: Buffer): Promise<string> => value.toString(),
@@ -20,7 +20,7 @@ let path: string;
 let store: BatchStore;
 
 beforeEach(async () => {
-    scratch = await mkdtemp(join(tmpdir(), 'anai-mail-delivery-'));
+    scratch = await mkdtemp(join(tmpdir(), 'mailer-delivery-'));
     path = join(scratch, 'state.sqlite');
     store = new BatchStore({ path, codec });
 });
@@ -42,11 +42,11 @@ async function makeBatch(count: number): Promise<ApprovedBatch> {
     if (!first || !second || !third) throw new Error('Fixture setup failed.');
 
     return {
-        id: randomUUID(), owner, sender: 'operator@an-ai.ai', subject: '공통 제목', body: '공통 본문',
+        id: randomUUID(), owner, sender: 'operator@example.com', subject: '공통 제목', body: '공통 본문',
         recipients: Array.from({ length: count }, (_, index) => ({
             id: randomUUID(),
             name: '테스트 직원 ' + index,
-            email: 'example-' + index + '@an-ai.ai',
+            email: 'example-' + index + '@example.com',
             attachments: index % 2 === 0 ? [first, second] : [third],
         })),
     };
@@ -81,8 +81,8 @@ describe('Recipient deliveries', () => {
         await runner.waitForIdle();
 
         expect(calls).toBe(count);
-        expect(received[0]).toEqual({ email: 'example-0@an-ai.ai', files: ['첫.pdf', '둘.xlsx'], text: ['첨부 A', '첨부 B'] });
-        expect(received[1]).toEqual({ email: 'example-1@an-ai.ai', files: ['셋.pdf'], text: ['첨부 C'] });
+        expect(received[0]).toEqual({ email: 'example-0@example.com', files: ['첫.pdf', '둘.xlsx'], text: ['첨부 A', '첨부 B'] });
+        expect(received[1]).toEqual({ email: 'example-1@example.com', files: ['셋.pdf'], text: ['첨부 C'] });
         expect(new Set(received.map(({ email }) => email)).size).toBe(count);
         expect((await runner.get(batch)).rows.every(({ status }) => status === 'accepted')).toBe(true);
         expect(await store.load(batch)).toBeNull();
@@ -130,7 +130,7 @@ describe('Recipient deliveries', () => {
         expect((await runner.get(batch)).rows.map(({ status }) => status)).toEqual(['accepted', 'unknown', 'queued']);
         await runner.run(batch);
         await runner.waitForIdle();
-        expect(called).toEqual(['example-2@an-ai.ai']);
+        expect(called).toEqual(['example-2@example.com']);
         await expect(store.get({ id: batch.id, owner: 'other account' })).rejects.toThrow('회사 계정');
     });
 
@@ -166,7 +166,7 @@ describe('Recipient deliveries', () => {
 
         await runner.run(batch);
         await runner.waitForIdle();
-        expect(sent).toEqual(['example-1@an-ai.ai']);
+        expect(sent).toEqual(['example-1@example.com']);
         expect((await runner.get(batch)).rows.map(({ status }) => status)).toEqual(['review', 'accepted']);
     });
 
@@ -194,7 +194,7 @@ describe('Recipient deliveries', () => {
 
         await runner.run(batch);
         await runner.waitForIdle();
-        expect(sent).toEqual(['example-0@an-ai.ai', 'example-1@an-ai.ai']);
+        expect(sent).toEqual(['example-0@example.com', 'example-1@example.com']);
     });
 
     it('honors Retry-After before retrying a confirmed throttled request', async () => {

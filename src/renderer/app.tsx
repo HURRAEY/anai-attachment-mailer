@@ -67,7 +67,7 @@ export function App({ api }: { api: MailerApi }) {
 
     const busy = Boolean(pending);
     const running = Object.values(batches).some((batch) => batch.running);
-    const signingIn = pending === '브라우저에서 로그인 대기 중' || pending === '재무전략부 권한 연결 중';
+    const signingIn = pending === '브라우저에서 로그인 대기 중';
     const activeBatch = selectedId ? batches[selectedId] ?? null : null;
     const checkCount = review?.rows.filter(({ issues }) => issues.length === 0).length ?? 0;
 
