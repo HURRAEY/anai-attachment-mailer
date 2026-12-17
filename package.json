@@ -13,7 +13,8 @@
     "test": "vitest run",
     "test:ui": "playwright test",
     "build": "pnpm typecheck && electron-vite build",
-    "package:win": "pnpm typecheck && electron-vite build --mode company && electron-builder --win nsis --x64 --publish never"
+    "package:win": "pnpm typecheck && electron-vite build --mode company && electron-builder --win nsis --x64 --publish never",
+    "package:mac": "pnpm typecheck && electron-vite build --mode company && electron-builder --mac dmg --arm64 --x64 --publish never"
   },
   "dependencies": {
     "@azure/msal-node": "^7.2.4",
@@ -43,7 +44,7 @@
   },
   "build": {
     "appId": "io.github.hurraey.attachment-mailer",
-    "productName": "첨부 메일 발송기",
+    "productName": "Attachment Mailer",
     "artifactName": "Attachment-Mailer-${version}-${arch}.${ext}",
     "directories": {
       "output": "release"
@@ -56,6 +57,14 @@
       "target": [
         "nsis"
       ]
+    },
+    "mac": {
+      "target": [
+        "dmg"
+      ],
+      "category": "public.app-category.productivity",
+      "identity": "-",
+      "hardenedRuntime": false
     },
     "nsis": {
       "oneClick": false,
