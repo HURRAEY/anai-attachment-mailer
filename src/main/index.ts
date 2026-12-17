@@ -16,7 +16,7 @@ import { reviewMail } from './review';
 import type { ApprovedBatch } from './review';
 import { importRecipients, saveWorkbookTemplate } from './workbook';
 
-declare const __ANAI_COMPANY_CONFIGURATION__: Configuration | null;
+declare const __MAILER_CONFIGURATION__: Configuration | null;
 
 const directory = dirname(fileURLToPath(import.meta.url));
 const deliveryCheckDelays = [30_000, 120_000, 300_000, 600_000];
@@ -97,7 +97,7 @@ function attachHandlers(): { store: BatchStore; runner: BatchRunner; cancelSignI
     });
 
     const account = new MicrosoftAccount({
-        config: __ANAI_COMPANY_CONFIGURATION__ ?? readConfiguration(configFile),
+        config: __MAILER_CONFIGURATION__ ?? readConfiguration(configFile),
         openBrowser: async (url) => {
             if (new URL(url).origin !== 'https://login.microsoftonline.com') throw new InputError('Microsoft 로그인 주소를 확인해 주세요.');
             await shell.openExternal(url);

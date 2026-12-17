@@ -1,5 +1,5 @@
 {
-  "name": "anai-attachment-mailer",
+  "name": "attachment-mailer",
   "version": "0.1.0",
   "description": "개별 첨부 메일 발송기",
   "author": "HURRAEY",
@@ -42,7 +42,7 @@
     "vitest": "^4.0.18"
   },
   "build": {
-    "appId": "ai.an-ai.attachment-mailer",
+    "appId": "io.github.hurraey.attachment-mailer",
     "productName": "첨부 메일 발송기",
     "artifactName": "Attachment-Mailer-${version}-${arch}.${ext}",
     "directories": {
