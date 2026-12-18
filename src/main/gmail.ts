@@ -71,13 +71,37 @@ export function buildMimeMessage({ mail, attachments }: { mail: MailEnvelope; at
     return Buffer.from(lines.join('\r\n'));
 }
 
-function classify(response: Response): Submission {
+// Google 오류 본문에서 원인 표시(reason, status)를 모은다. 형식이 달라도 읽지 못하면 빈 문자열이다.
+async function readErrorReasons(response: Response): Promise<string> {
+    try {
+        const text = (await response.text()).slice(0, 8192);
+        const reasons = [...text.matchAll(/"(?:reason|status)"\s*:\s*"([^"]+)"/g)].map((match) => match[1]);
+
+        return reasons.join(' ');
+    } catch {
+        return '';
+    }
+}
+
+function classify(response: Response, reasons: string): Submission {
     const status = response.status;
 
     if (status === 429) {
         const retryAfter = response.headers.get('Retry-After');
         const delay = retryAfter && /^\d+$/.test(retryAfter) ? Number(retryAfter) * 1000 : 60_000;
         return { type: 'throttled', retryAt: Date.now() + Math.max(1000, delay) };
+    }
+
+    if (/rateLimitExceeded|userRateLimitExceeded/i.test(reasons)) {
+        return { type: 'throttled', retryAt: Date.now() + 60_000 };
+    }
+
+    if (/SERVICE_DISABLED|accessNotConfigured/i.test(reasons)) {
+        return { type: 'auth', note: 'Google Cloud 프로젝트에서 Gmail API가 꺼져 있습니다. 배포 담당자에게 Gmail API 사용 설정을 요청해 주세요.' };
+    }
+
+    if (/ACCESS_TOKEN_SCOPE_INSUFFICIENT|insufficientPermissions/i.test(reasons)) {
+        return { type: 'auth', note: '로그인할 때 메일 발송 권한이 허용되지 않았습니다. 로그아웃한 뒤 다시 로그인해 권한을 모두 허용해 주세요.' };
     }
 
     if (status === 401 || status === 403) {
@@ -105,9 +129,12 @@ export async function submitToGmail({ token, mail, attachments, request = fetch 
             headers: { Authorization: 'Bearer ' + token, 'Content-Type': 'message/rfc822' },
             body: new Uint8Array(buildMimeMessage({ mail, attachments })),
         });
-        await response.body?.cancel().catch(() => undefined);
+        if (response.ok) {
+            await response.body?.cancel().catch(() => undefined);
+            return { type: 'accepted' };
+        }
 
-        return response.ok ? { type: 'accepted' } : classify(response);
+        return classify(response, await readErrorReasons(response));
     } catch {
         return { type: 'unknown', note: '발송 중 응답이 끊겼습니다. Gmail 보낸편지함에서 접수 여부를 확인해 주세요.' };
     }
