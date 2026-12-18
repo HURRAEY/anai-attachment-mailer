@@ -57,6 +57,17 @@ describe('Gmail 발송', () => {
         expect((await send(new Response('', { status: 503 }))).result.type).toBe('unknown');
     });
 
+    it('403의 원인을 읽어 API 꺼짐과 권한 미허용을 구분해 안내한다', async () => {
+        const disabled = await send(Response.json({ error: { status: 'PERMISSION_DENIED', details: [{ reason: 'SERVICE_DISABLED' }] } }, { status: 403 }));
+        expect(disabled.result).toMatchObject({ type: 'auth', note: expect.stringContaining('Gmail API가 꺼져') });
+
+        const scope = await send(Response.json({ error: { status: 'PERMISSION_DENIED', details: [{ reason: 'ACCESS_TOKEN_SCOPE_INSUFFICIENT' }] } }, { status: 403 }));
+        expect(scope.result).toMatchObject({ type: 'auth', note: expect.stringContaining('권한이 허용되지 않았') });
+
+        const limited = await send(Response.json({ error: { errors: [{ reason: 'userRateLimitExceeded' }] } }, { status: 403 }));
+        expect(limited.result.type).toBe('throttled');
+    });
+
     it('연결이 끊기면 접수 여부 불명으로 처리한다', async () => {
         const request = (async () => { throw new Error('network'); }) as typeof fetch;
 
